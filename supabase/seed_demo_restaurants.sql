@@ -1,0 +1,2718 @@
+-- =============================================================================
+-- ThaliDesk — 3-Tenant Live Showcase Demo Seed (IDEMPOTENT)
+-- =============================================================================
+-- Tenants: Spice Route Kitchen (/r/spice-route), Brew & Crumb Café (/r/brew-and-crumb),
+--          Nizam's Royal Biryani (/r/nizams-biryani)
+-- Safety:  Does NOT modify auth.users, auth.identities, restaurant_staff, or RLS.
+--          Run safely multiple times in Supabase Dashboard -> SQL Editor.
+-- Remove:  Use supabase/cleanup_demo_restaurants.sql before onboarding live clients.
+-- =============================================================================
+
+BEGIN;
+
+-- 1. RESTAURANTS (3 Distinct Multi-Tenant Brands)
+INSERT INTO public.restaurants (
+  id, slug, name, tagline, logo_url, banner_url, primary_color, phone, address,
+  is_open, is_active, delivery_fee, packaging_fee, gst_percent, min_order_amount,
+  upi_id, upi_qr_image_url, payment_modes, loyalty_percent, loyalty_enabled,
+  google_review_url, opening_time, closing_time, override_hours,
+  gstin, fssai_number, receipt_paper_size, receipt_footer_note,
+  require_dine_in_pin, dine_in_pin, created_at
+) VALUES (
+  'rest_spice_route', 'spice-route', 'Spice Route Kitchen', 'Royal North Indian curries, charcoal tandoor & slow-cooked dal', 'https://images.unsplash.com/photo-1514933651103-005eec06c04b?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1552566626-52f8b828add9?auto=format&fit=crop&w=1400&q=80', '#C2410C', '+91 98765 00001', '748, 12th Main Road, Indiranagar, Bengaluru 560038',
+  true, true, 40.00, 25.00, 5.00, 199.00,
+  'demo.spiceroute@upi', '', '{"upi_qr":true,"pay_at_counter":true}'::jsonb, 5.00, true,
+  'https://g.page/r/spice-route-kitchen-demo/review', '11:00', '23:30', true,
+  '29DEMO0001A1Z5', '11220000000101', '80mm', 'DEMO INVOICE · Thank you for dining at Spice Route Kitchen! Visit again.',
+  false, '4829', now() - interval '45 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  slug = EXCLUDED.slug,
+  name = EXCLUDED.name,
+  tagline = EXCLUDED.tagline,
+  logo_url = EXCLUDED.logo_url,
+  banner_url = EXCLUDED.banner_url,
+  primary_color = EXCLUDED.primary_color,
+  phone = EXCLUDED.phone,
+  address = EXCLUDED.address,
+  is_open = EXCLUDED.is_open,
+  is_active = EXCLUDED.is_active,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_percent = EXCLUDED.gst_percent,
+  min_order_amount = EXCLUDED.min_order_amount,
+  upi_id = EXCLUDED.upi_id,
+  upi_qr_image_url = EXCLUDED.upi_qr_image_url,
+  payment_modes = EXCLUDED.payment_modes,
+  loyalty_percent = EXCLUDED.loyalty_percent,
+  loyalty_enabled = EXCLUDED.loyalty_enabled,
+  google_review_url = EXCLUDED.google_review_url,
+  opening_time = EXCLUDED.opening_time,
+  closing_time = EXCLUDED.closing_time,
+  override_hours = EXCLUDED.override_hours,
+  gstin = EXCLUDED.gstin,
+  fssai_number = EXCLUDED.fssai_number,
+  receipt_paper_size = EXCLUDED.receipt_paper_size,
+  receipt_footer_note = EXCLUDED.receipt_footer_note,
+  require_dine_in_pin = EXCLUDED.require_dine_in_pin,
+  dine_in_pin = EXCLUDED.dine_in_pin;
+INSERT INTO public.restaurants (
+  id, slug, name, tagline, logo_url, banner_url, primary_color, phone, address,
+  is_open, is_active, delivery_fee, packaging_fee, gst_percent, min_order_amount,
+  upi_id, upi_qr_image_url, payment_modes, loyalty_percent, loyalty_enabled,
+  google_review_url, opening_time, closing_time, override_hours,
+  gstin, fssai_number, receipt_paper_size, receipt_footer_note,
+  require_dine_in_pin, dine_in_pin, created_at
+) VALUES (
+  'rest_brew_crumb', 'brew-and-crumb', 'Brew & Crumb Café', 'Specialty Chikmagalur coffee, artisanal sandwiches & French bakes', 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=1400&q=80', '#92400E', '+91 98765 00002', '14, Chapel Road, Bandra West, Mumbai 400050',
+  true, true, 35.00, 20.00, 5.00, 150.00,
+  'demo.brewandcrumb@upi', '', '{"upi_qr":true,"pay_at_counter":true}'::jsonb, 5.00, true,
+  'https://g.page/r/brew-and-crumb-demo/review', '08:30', '22:30', true,
+  '27DEMO0002B1Z2', '11520000000202', '80mm', 'DEMO INVOICE · Freshly roasted daily. Sip slow & visit again!',
+  false, '7315', now() - interval '35 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  slug = EXCLUDED.slug,
+  name = EXCLUDED.name,
+  tagline = EXCLUDED.tagline,
+  logo_url = EXCLUDED.logo_url,
+  banner_url = EXCLUDED.banner_url,
+  primary_color = EXCLUDED.primary_color,
+  phone = EXCLUDED.phone,
+  address = EXCLUDED.address,
+  is_open = EXCLUDED.is_open,
+  is_active = EXCLUDED.is_active,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_percent = EXCLUDED.gst_percent,
+  min_order_amount = EXCLUDED.min_order_amount,
+  upi_id = EXCLUDED.upi_id,
+  upi_qr_image_url = EXCLUDED.upi_qr_image_url,
+  payment_modes = EXCLUDED.payment_modes,
+  loyalty_percent = EXCLUDED.loyalty_percent,
+  loyalty_enabled = EXCLUDED.loyalty_enabled,
+  google_review_url = EXCLUDED.google_review_url,
+  opening_time = EXCLUDED.opening_time,
+  closing_time = EXCLUDED.closing_time,
+  override_hours = EXCLUDED.override_hours,
+  gstin = EXCLUDED.gstin,
+  fssai_number = EXCLUDED.fssai_number,
+  receipt_paper_size = EXCLUDED.receipt_paper_size,
+  receipt_footer_note = EXCLUDED.receipt_footer_note,
+  require_dine_in_pin = EXCLUDED.require_dine_in_pin,
+  dine_in_pin = EXCLUDED.dine_in_pin;
+INSERT INTO public.restaurants (
+  id, slug, name, tagline, logo_url, banner_url, primary_color, phone, address,
+  is_open, is_active, delivery_fee, packaging_fee, gst_percent, min_order_amount,
+  upi_id, upi_qr_image_url, payment_modes, loyalty_percent, loyalty_enabled,
+  google_review_url, opening_time, closing_time, override_hours,
+  gstin, fssai_number, receipt_paper_size, receipt_footer_note,
+  require_dine_in_pin, dine_in_pin, created_at
+) VALUES (
+  'rest_nizams_biryani', 'nizams-biryani', 'Nizam''s Royal Biryani', 'Kachchi dum biryani sealed in copper handis & charcoal kebabs', 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1400&q=80', '#065F46', '+91 98765 00003', 'Plot 21, Road No. 12, Banjara Hills, Hyderabad 500034',
+  true, true, 40.00, 30.00, 5.00, 249.00,
+  'demo.nizamsbiryani@upi', '', '{"upi_qr":true,"pay_at_counter":true}'::jsonb, 5.00, true,
+  'https://g.page/r/nizams-royal-biryani-demo/review', '12:00', '23:59', true,
+  '36DEMO0003C1Z9', '13620000000303', '80mm', 'DEMO INVOICE · Royal Hyderabadi flavours crafted fresh per handi.',
+  false, '5942', now() - interval '30 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  slug = EXCLUDED.slug,
+  name = EXCLUDED.name,
+  tagline = EXCLUDED.tagline,
+  logo_url = EXCLUDED.logo_url,
+  banner_url = EXCLUDED.banner_url,
+  primary_color = EXCLUDED.primary_color,
+  phone = EXCLUDED.phone,
+  address = EXCLUDED.address,
+  is_open = EXCLUDED.is_open,
+  is_active = EXCLUDED.is_active,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_percent = EXCLUDED.gst_percent,
+  min_order_amount = EXCLUDED.min_order_amount,
+  upi_id = EXCLUDED.upi_id,
+  upi_qr_image_url = EXCLUDED.upi_qr_image_url,
+  payment_modes = EXCLUDED.payment_modes,
+  loyalty_percent = EXCLUDED.loyalty_percent,
+  loyalty_enabled = EXCLUDED.loyalty_enabled,
+  google_review_url = EXCLUDED.google_review_url,
+  opening_time = EXCLUDED.opening_time,
+  closing_time = EXCLUDED.closing_time,
+  override_hours = EXCLUDED.override_hours,
+  gstin = EXCLUDED.gstin,
+  fssai_number = EXCLUDED.fssai_number,
+  receipt_paper_size = EXCLUDED.receipt_paper_size,
+  receipt_footer_note = EXCLUDED.receipt_footer_note,
+  require_dine_in_pin = EXCLUDED.require_dine_in_pin,
+  dine_in_pin = EXCLUDED.dine_in_pin;
+
+-- 2. CATEGORIES (16 across 3 restaurants)
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_sr_starters', 'rest_spice_route', 'Starters & Tandoor', 1, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_sr_curries', 'rest_spice_route', 'Signature Curries', 2, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_sr_dal_rice', 'rest_spice_route', 'Dal & Rice', 3, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_sr_breads', 'rest_spice_route', 'Indian Breads', 4, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_sr_beverages', 'rest_spice_route', 'Beverages', 5, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_sr_desserts', 'rest_spice_route', 'Desserts', 6, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_bc_hot_coffee', 'rest_brew_crumb', 'Hot Coffee', 1, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_bc_cold_coffee', 'rest_brew_crumb', 'Cold Brew & Shakes', 2, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_bc_sandwiches', 'rest_brew_crumb', 'Sandwiches & Burgers', 3, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_bc_pasta', 'rest_brew_crumb', 'Pasta & Small Plates', 4, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_bc_bakery', 'rest_brew_crumb', 'Bakery & Desserts', 5, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_nb_dum', 'rest_nizams_biryani', 'Dum Biryanis', 1, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_nb_handi', 'rest_nizams_biryani', 'Handi & Family Packs', 2, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_nb_kebabs', 'rest_nizams_biryani', 'Kebabs & Starters', 3, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_nb_sides', 'rest_nizams_biryani', 'Sides & Raita', 4, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
+VALUES ('cat_nb_sweets', 'rest_nizams_biryani', 'Drinks & Shahi Desserts', 5, now() - interval '30 days')
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
+
+-- 3. MENU ITEMS (48 dishes with variants, paid add-ons & distinct verified photos)
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_paneer_tikka', 'rest_spice_route', 'cat_sr_starters', 'Paneer Tikka', 'Bestseller · Malai cottage cheese marinated in hung curd and ajwain, charred over live charcoal. Jain / less spicy on request.', 265.00, 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Half (4 pcs)","price":169},{"name":"Full (8 pcs)","price":265}]'::jsonb, '[{"name":"Mint Chutney","price":25},{"name":"Extra Butter","price":30},{"name":"Extra Cheese","price":45}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_malai_chaap', 'rest_spice_route', 'cat_sr_starters', 'Tandoori Malai Chaap', 'Silky soya chaap skewers glazed with cashew cream, green cardamom, and roasted white pepper.', 245.00, 'https://images.pexels.com/photos/2233729/pexels-photo-2233729.jpeg?auto=compress&cs=tinysrgb&w=800',
+  true, true, '[{"name":"Half (4 pcs)","price":155},{"name":"Full (8 pcs)","price":245}]'::jsonb, '[{"name":"Butter Garlic Dip","price":35},{"name":"Mint Chutney","price":25}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_chicken_tikka', 'rest_spice_route', 'cat_sr_starters', 'Chicken Tikka', 'Bestseller · Smoky boneless chicken thighs basted in Kashmiri chilli, mustard oil, and roasted cumin.', 315.00, 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?auto=format&fit=crop&w=800&q=80',
+  false, true, '[{"name":"Half (4 pcs)","price":199},{"name":"Full (8 pcs)","price":315}]'::jsonb, '[{"name":"Mint Chutney","price":25},{"name":"Butter Garlic Dip","price":35}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_paneer_bm', 'rest_spice_route', 'cat_sr_curries', 'Paneer Butter Masala', 'Bestseller · Velvety heirloom tomato-cashew makhani gravy finished with kasuri methi and white butter. Jain option available.', 295.00, 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Half (250ml)","price":189},{"name":"Full (500ml)","price":295}]'::jsonb, '[{"name":"Extra Butter","price":30},{"name":"Extra Cheese","price":45}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_butter_chicken', 'rest_spice_route', 'cat_sr_curries', 'Butter Chicken', 'Bestseller · Old Delhi style tandoor-roasted chicken folded into rich slow-reduced tomato cream gravy.', 365.00, 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?auto=format&fit=crop&w=800&q=80',
+  false, true, '[{"name":"Half (2 pcs)","price":235},{"name":"Full (4 pcs)","price":365}]'::jsonb, '[{"name":"Extra Butter","price":30},{"name":"Mint Chutney","price":25}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_kadhai_paneer', 'rest_spice_route', 'cat_sr_curries', 'Kadhai Paneer', 'Wok-tossed cottage cheese with bell peppers, crushed coriander seeds, and freshly pounded kadhai masala.', 285.00, 'https://images.pexels.com/photos/2474661/pexels-photo-2474661.jpeg?auto=compress&cs=tinysrgb&w=800',
+  true, true, '[{"name":"Half (250ml)","price":179},{"name":"Full (500ml)","price":285}]'::jsonb, '[{"name":"Extra Butter","price":30},{"name":"Extra Cheese","price":45}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_dal_makhani', 'rest_spice_route', 'cat_sr_dal_rice', 'Dal Makhani (24-Hr Slow Cooked)', 'Bestseller · Whole black urad lentils simmered overnight on embers with hand-churned butter and cream. Jain friendly.', 255.00, 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Half (250ml)","price":165},{"name":"Full (500ml)","price":255}]'::jsonb, '[{"name":"Extra Butter","price":30}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_jeera_rice', 'rest_spice_route', 'cat_sr_dal_rice', 'Jeera Rice', 'Long-grain aged basmati steamed with ghee-tempered cumin seeds and fresh coriander leaves.', 165.00, 'https://images.unsplash.com/photo-1603133872878-684f208fb84b?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular","price":165},{"name":"Large","price":245}]'::jsonb, '[{"name":"Extra Butter","price":25}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_butter_naan', 'rest_spice_route', 'cat_sr_breads', 'Butter Naan', 'Hand-stretched tandoor flatbread brushed generously with melted salted Amul butter.', 55.00, 'https://images.unsplash.com/photo-1565557623262-b51c2513a641?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[{"name":"Extra Butter","price":20},{"name":"Butter Garlic Dip","price":30}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_garlic_naan', 'rest_spice_route', 'cat_sr_breads', 'Garlic Butter Naan', 'Bestseller · Crisp blistered naan topped with roasted golden garlic flakes, coriander, and herb butter.', 69.00, 'https://images.pexels.com/photos/7625056/pexels-photo-7625056.jpeg?auto=compress&cs=tinysrgb&w=800',
+  true, true, '[]'::jsonb, '[{"name":"Extra Cheese","price":35},{"name":"Butter Garlic Dip","price":30}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_tandoori_roti', 'rest_spice_route', 'cat_sr_breads', 'Tandoori Roti', 'Whole-wheat chakki atta roti baked crisp on the clay tandoor walls. Option for plain or butter.', 35.00, 'https://images.unsplash.com/photo-1567337710282-00832b415979?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Plain","price":35},{"name":"Butter","price":45}]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_laccha_paratha', 'rest_spice_route', 'cat_sr_breads', 'Laccha Paratha', 'Multi-layered flaky whole-wheat paratha brushed with pure desi ghee and flaky sea salt.', 65.00, 'https://images.pexels.com/photos/1117862/pexels-photo-1117862.jpeg?auto=compress&cs=tinysrgb&w=800',
+  true, true, '[]'::jsonb, '[{"name":"Extra Butter","price":20}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_mango_lassi', 'rest_spice_route', 'cat_sr_beverages', 'Kesar Mango Lassi', 'Bestseller · Thick chilled dahi churned with Alphonso mango pulp, saffron strands, and crushed pistachios.', 129.00, 'https://images.unsplash.com/photo-1623065422902-30a2d299bbe4?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (300ml)","price":129},{"name":"Large (450ml)","price":179}]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_masala_chaas', 'rest_spice_route', 'cat_sr_beverages', 'Masala Chaas', 'Refreshing spiced buttermilk tempered with roasted jeera, black salt, mint, and green chilli.', 79.00, 'https://images.pexels.com/photos/5946968/pexels-photo-5946968.jpeg?auto=compress&cs=tinysrgb&w=800',
+  true, true, '[{"name":"Regular (300ml)","price":79},{"name":"Large (450ml)","price":119}]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_gulab_jamun', 'rest_spice_route', 'cat_sr_desserts', 'Warm Gulab Jamun', 'Soft khoya dumplings steeped in warm cardamom-rose sugar syrup, garnished with toasted almonds.', 119.00, 'https://images.pexels.com/photos/8887054/pexels-photo-8887054.jpeg?auto=compress&cs=tinysrgb&w=800',
+  true, true, '[{"name":"2 Pieces","price":119},{"name":"4 Pieces","price":219}]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_sr_rasmalai', 'rest_spice_route', 'cat_sr_desserts', 'Rasmalai', 'Feather-light chenna discs soaked in chilled saffron-cardamom rabri topped with slivered pistachios.', 139.00, 'https://images.unsplash.com/photo-1488477181946-6428a0291777?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"2 Pieces","price":139},{"name":"4 Pieces","price":249}]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_cappuccino', 'rest_brew_crumb', 'cat_bc_hot_coffee', 'Classic Cappuccino', 'Bestseller · Double-shot medium-roast Chikmagalur espresso crowned with velvety micro-foam.', 175.00, 'https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (240ml)","price":175},{"name":"Large (350ml)","price":225}]'::jsonb, '[{"name":"Oat Milk","price":45},{"name":"Extra Espresso Shot","price":50}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_hazelnut_latte', 'rest_brew_crumb', 'cat_bc_hot_coffee', 'Hazelnut Latte', 'Smooth steamed milk poured over house espresso and toasted Piedmont hazelnut syrup.', 215.00, 'https://images.unsplash.com/photo-1485808191679-5f86510681a2?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (240ml)","price":215},{"name":"Large (350ml)","price":265}]'::jsonb, '[{"name":"Oat Milk","price":45},{"name":"Extra Espresso Shot","price":50},{"name":"Whipped Cream","price":35}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_espresso_tonic', 'rest_brew_crumb', 'cat_bc_hot_coffee', 'Espresso Tonic', 'Chilled botanical tonic water layered with bright estate espresso and a twist of orange peel.', 225.00, 'https://images.unsplash.com/photo-1461023058943-07fcbe16d735?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (300ml)","price":225},{"name":"Large (450ml)","price":275}]'::jsonb, '[{"name":"Extra Espresso Shot","price":50}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_iced_americano', 'rest_brew_crumb', 'cat_bc_cold_coffee', 'Iced Americano', 'Crisp double-shot espresso poured over crystal ice and filtered chilled water for zero bitterness.', 165.00, 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (300ml)","price":165},{"name":"Large (450ml)","price":205}]'::jsonb, '[{"name":"Extra Espresso Shot","price":50}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_cold_coffee', 'rest_brew_crumb', 'cat_bc_cold_coffee', 'Thick Cold Coffee', 'Bestseller · Cafe-style blended iced coffee spun with fresh cream, jaggery sweetness, and roasted cocoa.', 210.00, 'https://images.unsplash.com/photo-1517701550927-30cf4ba1dba5?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (300ml)","price":210},{"name":"Large (450ml)","price":265}]'::jsonb, '[{"name":"Whipped Cream","price":35},{"name":"Vanilla Ice Cream Scoop","price":55},{"name":"Extra Espresso Shot","price":50}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_choco_shake', 'rest_brew_crumb', 'cat_bc_cold_coffee', 'Belgian Chocolate Shake', 'Indulgent dark chocolate couverture blended thick with chilled milk, fudge drizzle, and cookie crumble.', 245.00, 'https://images.unsplash.com/photo-1577805947697-89e18249d767?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (300ml)","price":245},{"name":"Large (450ml)","price":299}]'::jsonb, '[{"name":"Whipped Cream","price":35},{"name":"Vanilla Ice Cream Scoop","price":55}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_bombay_sandwich', 'rest_brew_crumb', 'cat_bc_sandwiches', 'Bombay Masala Grilled Sandwich', 'Bestseller · Spiced potato mash, beetroot, cucumber, Amul cheese, and fiery coriander chutney grilled crisp.', 195.00, 'https://images.unsplash.com/photo-1528735602780-2552fd46c7af?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (2 Slices)","price":195},{"name":"Jumbo Club (3 Slices)","price":255}]'::jsonb, '[{"name":"Extra Cheese","price":40}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_paneer_burger', 'rest_brew_crumb', 'cat_bc_sandwiches', 'Crispy Paneer Burger', 'Crunchy spiced paneer fillet, pickled jalapeños, charred onions, and smoky chipotle mayo in toasted brioche.', 235.00, 'https://images.unsplash.com/photo-1571091718767-18b5b1457add?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[{"name":"Extra Cheese","price":40}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_alfredo', 'rest_brew_crumb', 'cat_bc_pasta', 'Alfredo White Sauce Pasta', 'Bestseller · Al dente pasta tossed in silky roasted-garlic parmesan cream sauce with broccoli and sweet corn.', 295.00, 'https://images.unsplash.com/photo-1612874742237-6526221588e3?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular","price":295},{"name":"Large","price":375}]'::jsonb, '[{"name":"Extra Cheese","price":45}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_arrabbiata', 'rest_brew_crumb', 'cat_bc_pasta', 'Arrabbiata Penne', 'Slow-simmered San Marzano tomato sauce spiked with red chilli flakes, fresh basil, and olives.', 275.00, 'https://images.unsplash.com/photo-1621996346565-e3dbc646d9a9?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular","price":275},{"name":"Large","price":355}]'::jsonb, '[{"name":"Extra Cheese","price":45}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_garlic_bread', 'rest_brew_crumb', 'cat_bc_pasta', 'Cheesy Garlic Bread', 'Stone-baked sourdough slices smothered in roasted garlic herb butter and melted mozzarella.', 165.00, 'https://images.unsplash.com/photo-1619535860434-ba1d8fa12536?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"4 Pieces","price":165},{"name":"6 Pieces","price":225}]'::jsonb, '[{"name":"Extra Cheese","price":40}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_peri_fries', 'rest_brew_crumb', 'cat_bc_pasta', 'Peri Peri Fries', 'Double-fried golden skin-on fries dusted generously with tangy African bird-eye peri peri spice.', 145.00, 'https://images.unsplash.com/photo-1576107232684-1279f390859f?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular","price":145},{"name":"Large","price":195}]'::jsonb, '[{"name":"Extra Cheese","price":35}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_croissant', 'rest_brew_crumb', 'cat_bc_bakery', 'Butter Croissant', '72-hour laminated French butter pastry baked golden with crisp honeycomb layers every morning.', 155.00, 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[{"name":"Whipped Cream","price":30}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_brownie', 'rest_brew_crumb', 'cat_bc_bakery', 'Dark Chocolate Brownie', 'Fudgy 70% dark chocolate walnut brownie served warm with glossy ganache drizzle.', 175.00, 'https://images.unsplash.com/photo-1606313564200-e75d5e30476c?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[{"name":"Vanilla Ice Cream Scoop","price":55},{"name":"Whipped Cream","price":35}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_bc_biscoff_cheesecake', 'rest_brew_crumb', 'cat_bc_bakery', 'Biscoff Cheesecake', 'Bestseller · Velvety cream cheese slab over caramelized Lotus Biscoff biscuit crust topped with berry glaze.', 265.00, 'https://images.unsplash.com/photo-1533134242443-d4fd215305ad?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[{"name":"Vanilla Ice Cream Scoop","price":55}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_chicken_dum', 'rest_nizams_biryani', 'cat_nb_dum', 'Hyderabadi Chicken Dum Biryani', 'Bestseller · Authentic kachchi dum basmati layered with saffron, birista, fresh mint, and tender marinated chicken.', 329.00, 'https://images.unsplash.com/photo-1589302168068-964664d93dc0?auto=format&fit=crop&w=800&q=80',
+  false, true, '[{"name":"Single","price":229},{"name":"Regular","price":329},{"name":"Jumbo","price":479}]'::jsonb, '[{"name":"Extra Salan","price":35},{"name":"Extra Raita","price":30},{"name":"Double Masala","price":40},{"name":"Boiled Egg","price":25}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_mutton_dum', 'rest_nizams_biryani', 'cat_nb_dum', 'Nizami Mutton Dum Biryani', 'Bestseller · Bone-in goat marinated overnight in hung curd and Deccan potli spices, slow-sealed in dough.', 429.00, 'https://images.pexels.com/photos/9609863/pexels-photo-9609863.jpeg?auto=compress&cs=tinysrgb&w=800',
+  false, true, '[{"name":"Single","price":299},{"name":"Regular","price":429},{"name":"Jumbo","price":619}]'::jsonb, '[{"name":"Extra Salan","price":35},{"name":"Extra Raita","price":30},{"name":"Double Masala","price":45},{"name":"Fried Onions","price":25}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_subz_dum', 'rest_nizams_biryani', 'cat_nb_dum', 'Subz Zafrani Dum Biryani', 'Seasonal garden vegetables and paneer layered with saffron milk, mint, and whole aromatic spices.', 269.00, 'https://images.unsplash.com/photo-1642821373181-696a54913e93?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Single","price":189},{"name":"Regular","price":269},{"name":"Jumbo","price":399}]'::jsonb, '[{"name":"Extra Salan","price":35},{"name":"Extra Raita","price":30},{"name":"Fried Onions","price":25}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_egg_dum', 'rest_nizams_biryani', 'cat_nb_dum', 'Egg Dum Biryani', 'Spiced roasted farm eggs nestled in fragrant saffron-mint dum rice served with mirchi ka salan.', 239.00, 'https://images.pexels.com/photos/9609853/pexels-photo-9609853.jpeg?auto=compress&cs=tinysrgb&w=800',
+  false, true, '[{"name":"Single (1 Egg)","price":179},{"name":"Regular (2 Eggs)","price":239},{"name":"Jumbo (3 Eggs)","price":339}]'::jsonb, '[{"name":"Boiled Egg","price":25},{"name":"Extra Salan","price":35},{"name":"Double Masala","price":35}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_fry_piece', 'rest_nizams_biryani', 'cat_nb_dum', 'Chicken Fry Piece Biryani', 'Crispy Andhra-spiced fried chicken tossed over steaming aromatic ghee-roasted dum biryani rice.', 349.00, 'https://images.pexels.com/photos/9609840/pexels-photo-9609840.jpeg?auto=compress&cs=tinysrgb&w=800',
+  false, true, '[{"name":"Single","price":249},{"name":"Regular","price":349},{"name":"Jumbo","price":499}]'::jsonb, '[{"name":"Extra Salan","price":35},{"name":"Extra Raita","price":30},{"name":"Double Masala","price":40}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_paneer_biryani', 'rest_nizams_biryani', 'cat_nb_dum', 'Paneer Tikka Biryani', 'Chargrilled smoky paneer tikka folded through layered saffron biryani rice with crispy birista.', 299.00, 'https://images.pexels.com/photos/9609859/pexels-photo-9609859.jpeg?auto=compress&cs=tinysrgb&w=800',
+  true, true, '[{"name":"Single","price":215},{"name":"Regular","price":299},{"name":"Jumbo","price":439}]'::jsonb, '[{"name":"Extra Salan","price":35},{"name":"Extra Raita","price":30},{"name":"Fried Onions","price":25}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_chicken_handi', 'rest_nizams_biryani', 'cat_nb_handi', 'Chicken Family Handi (Serves 4)', 'Bestseller · Signature clay matka packed with Hyderabadi Chicken Dum Biryani, 4 boiled eggs, salan, and raita.', 899.00, 'https://images.pexels.com/photos/7394819/pexels-photo-7394819.jpeg?auto=compress&cs=tinysrgb&w=800',
+  false, true, '[{"name":"Family Handi (Serves 4)","price":899},{"name":"Party Handi (Serves 6)","price":1299}]'::jsonb, '[{"name":"Extra Salan","price":50},{"name":"Extra Raita","price":45},{"name":"Fried Onions","price":35}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_veg_handi', 'rest_nizams_biryani', 'cat_nb_handi', 'Veg Royal Handi (Serves 4)', 'Grand festive handi of saffron vegetable and paneer dum biryani served with cooling burhani raita.', 749.00, 'https://images.pexels.com/photos/5410401/pexels-photo-5410401.jpeg?auto=compress&cs=tinysrgb&w=800',
+  true, true, '[{"name":"Family Handi (Serves 4)","price":749},{"name":"Party Handi (Serves 6)","price":1099}]'::jsonb, '[{"name":"Extra Salan","price":50},{"name":"Extra Raita","price":45},{"name":"Fried Onions","price":35}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_chicken_65', 'rest_nizams_biryani', 'cat_nb_kebabs', 'Chicken 65', 'Bestseller · Fiery South Indian crisp chicken bites tempered with curry leaves, green chillies, and yogurt glaze.', 259.00, 'https://images.unsplash.com/photo-1626074353765-517a681e40be?auto=format&fit=crop&w=800&q=80',
+  false, true, '[{"name":"Half","price":169},{"name":"Full","price":259}]'::jsonb, '[{"name":"Extra Raita","price":30}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_galouti', 'rest_nizams_biryani', 'cat_nb_kebabs', 'Mutton Galouti Kebab', 'Melt-in-mouth smoked minced mutton medallions infused with clove, nutmeg, and saffron ghee.', 349.00, 'https://images.unsplash.com/photo-1698555756393-f04971cc2483?auto=format&fit=crop&w=800&q=80',
+  false, true, '[{"name":"Half (4 pcs)","price":219},{"name":"Full (8 pcs)","price":349}]'::jsonb, '[{"name":"Extra Raita","price":30}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_paneer_65', 'rest_nizams_biryani', 'cat_nb_kebabs', 'Paneer 65', 'Crisp fried paneer fingers tossed with red chillies, garlic, and fragrant curry-leaf tempering.', 229.00, 'https://images.unsplash.com/photo-1562967914-608f82629710?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Half","price":149},{"name":"Full","price":229}]'::jsonb, '[{"name":"Extra Raita","price":30}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_salan', 'rest_nizams_biryani', 'cat_nb_sides', 'Mirchi ka Salan', 'Traditional nutty Hyderabadi green chilli curry made with roasted peanuts, sesame, and tamarind.', 99.00, 'https://images.unsplash.com/photo-1596797038530-2c107229654b?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_raita', 'rest_nizams_biryani', 'cat_nb_sides', 'Burhani Garlic Raita', 'Cooling whisked curd enriched with crisp fried garlic, cucumber, fresh mint, and roasted cumin.', 79.00, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[{"name":"Fried Onions","price":20}]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_masala_eggs', 'rest_nizams_biryani', 'cat_nb_sides', 'Double Masala Boiled Eggs', 'Two halved farm eggs seared with black pepper, red chilli, turmeric, and aromatic garam masala.', 69.00, 'https://images.unsplash.com/photo-1482049016688-2d3e1b311543?auto=format&fit=crop&w=800&q=80',
+  false, true, '[{"name":"2 Eggs","price":69},{"name":"4 Eggs","price":129}]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_rose_lassi', 'rest_nizams_biryani', 'cat_nb_sweets', 'Sweet Rose Lassi', 'Chilled royal yogurt churned with fragrant Damask rose syrup, gulkand, and cardamom.', 119.00, 'https://images.unsplash.com/photo-1579954115545-a95591f28bfc?auto=format&fit=crop&w=800&q=80',
+  true, true, '[{"name":"Regular (300ml)","price":119},{"name":"Large (450ml)","price":169}]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_shahi_tukda', 'rest_nizams_biryani', 'cat_nb_sweets', 'Shahi Tukda', 'Crisp ghee-toasted royal bread layered in thickened saffron rabri and garnished with edible silver and pistachios.', 149.00, 'https://images.unsplash.com/photo-1571877227200-a0d98ea607e9?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, image_url,
+  is_veg, in_stock, variants, addons, created_at
+) VALUES (
+  'item_nb_double_meetha', 'rest_nizams_biryani', 'cat_nb_sweets', 'Double ka Meetha', 'Classic Hyderabadi bread pudding steeped in cardamom-saffron milk syrup with caramelized cashews and raisins.', 139.00, 'https://images.unsplash.com/photo-1517244683847-7456b63c5969?auto=format&fit=crop&w=800&q=80',
+  true, true, '[]'::jsonb, '[]'::jsonb, now() - interval '25 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  price = EXCLUDED.price,
+  image_url = EXCLUDED.image_url,
+  is_veg = EXCLUDED.is_veg,
+  in_stock = EXCLUDED.in_stock,
+  variants = EXCLUDED.variants,
+  addons = EXCLUDED.addons;
+
+-- 4. COUPONS (2 active promo codes per restaurant)
+INSERT INTO public.coupons (
+  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
+) VALUES (
+  'cpn_sr_direct10', 'rest_spice_route', 'DIRECT10', 'percent', 10.00, 199.00, true, now() - interval '20 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  code = EXCLUDED.code,
+  discount_type = EXCLUDED.discount_type,
+  value = EXCLUDED.value,
+  min_order_amount = EXCLUDED.min_order_amount,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.coupons (
+  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
+) VALUES (
+  'cpn_sr_thali50', 'rest_spice_route', 'THALI50', 'flat', 50.00, 299.00, true, now() - interval '15 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  code = EXCLUDED.code,
+  discount_type = EXCLUDED.discount_type,
+  value = EXCLUDED.value,
+  min_order_amount = EXCLUDED.min_order_amount,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.coupons (
+  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
+) VALUES (
+  'cpn_bc_brew15', 'rest_brew_crumb', 'BREW15', 'percent', 15.00, 199.00, true, now() - interval '18 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  code = EXCLUDED.code,
+  discount_type = EXCLUDED.discount_type,
+  value = EXCLUDED.value,
+  min_order_amount = EXCLUDED.min_order_amount,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.coupons (
+  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
+) VALUES (
+  'cpn_bc_combo100', 'rest_brew_crumb', 'COMBO100', 'flat', 100.00, 499.00, true, now() - interval '12 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  code = EXCLUDED.code,
+  discount_type = EXCLUDED.discount_type,
+  value = EXCLUDED.value,
+  min_order_amount = EXCLUDED.min_order_amount,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.coupons (
+  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
+) VALUES (
+  'cpn_nb_biryani20', 'rest_nizams_biryani', 'BIRYANI20', 'percent', 20.00, 399.00, true, now() - interval '16 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  code = EXCLUDED.code,
+  discount_type = EXCLUDED.discount_type,
+  value = EXCLUDED.value,
+  min_order_amount = EXCLUDED.min_order_amount,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.coupons (
+  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
+) VALUES (
+  'cpn_nb_handi100', 'rest_nizams_biryani', 'HANDI100', 'flat', 100.00, 699.00, true, now() - interval '10 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  code = EXCLUDED.code,
+  discount_type = EXCLUDED.discount_type,
+  value = EXCLUDED.value,
+  min_order_amount = EXCLUDED.min_order_amount,
+  is_active = EXCLUDED.is_active;
+
+-- 5. RESTAURANT TABLES (Tables 1-6 per restaurant with unique 16-char QR tokens)
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_sr_1', 'rest_spice_route', '1', 'srT1x7Kp4mNv9qWz', true, now() - interval '40 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_sr_2', 'rest_spice_route', '2', 'srT2b8Lr6pYw3cVn', true, now() - interval '40 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_sr_3', 'rest_spice_route', '3', 'srT3d4Ms8nZx5fHj', true, now() - interval '40 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_sr_4', 'rest_spice_route', '4', 'srT4g6Nt2qCv7kPm', true, now() - interval '40 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_sr_5', 'rest_spice_route', '5', 'srT5k9mQp2xR7vLn', true, now() - interval '40 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_sr_6', 'rest_spice_route', '6', 'srT6h3Pw5rBt8yDq', true, now() - interval '40 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_bc_1', 'rest_brew_crumb', '1', 'bcT1f5Qx9wJm2nKs', true, now() - interval '32 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_bc_2', 'rest_brew_crumb', '2', 'bcT2r7Tz3cVn6pLy', true, now() - interval '32 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_bc_3', 'rest_brew_crumb', '3', 'bcT3m8Wp4kHb9vRx', true, now() - interval '32 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_bc_4', 'rest_brew_crumb', '4', 'bcT4n2Ys6dFq8gTz', true, now() - interval '32 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_bc_5', 'rest_brew_crumb', '5', 'bcT5q4Bv8jMc3wDn', true, now() - interval '32 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_bc_6', 'rest_brew_crumb', '6', 'bcT6w9Cd5xGp7hKj', true, now() - interval '32 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_nb_1', 'rest_nizams_biryani', '1', 'nbQ8x2Lm5vRp9kTz', true, now() - interval '28 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_nb_2', 'rest_nizams_biryani', '2', 'nbK4w7Vn3qHs6jYx', true, now() - interval '28 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_nb_3', 'rest_nizams_biryani', '3', 'nbM9c3Pz8dGf2rWn', true, now() - interval '28 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_nb_4', 'rest_nizams_biryani', '4', 'nbR6t5Kb2xJp7nVq', true, now() - interval '28 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_nb_5', 'rest_nizams_biryani', '5', 'nbD2y8Nc4mWt9sLh', true, now() - interval '28 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+INSERT INTO public.restaurant_tables (
+  id, restaurant_id, table_number, qr_token, is_active, created_at
+) VALUES (
+  'tbl_nb_6', 'rest_nizams_biryani', '6', 'nbF7p4Xq6bKr3vJm', true, now() - interval '28 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  table_number = EXCLUDED.table_number,
+  qr_token = EXCLUDED.qr_token,
+  is_active = EXCLUDED.is_active;
+
+-- 6. ORDERS (33 orders: 11 per tenant spanning last 7 days + 16-22 day CRM win-back rows)
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1101', 'rest_spice_route', 'Aarav Kulkarni', '9876500001', 'Flat 402, Palm Grove, Indiranagar', 'delivery', null,
+  '[{"menuItemId":"item_sr_paneer_bm","name":"Paneer Butter Masala","price":325,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (500ml)","price":295},"selectedAddons":[{"name":"Extra Butter","price":30}],"cookingNote":"Less spicy"},{"menuItemId":"item_sr_garlic_naan","name":"Garlic Butter Naan","price":69,"qty":2,"isVeg":true},{"menuItemId":"item_sr_mango_lassi","name":"Kesar Mango Lassi","price":129,"qty":1,"isVeg":true}]'::jsonb, 592.00, 40.00, 25.00, 29.89, 627.69,
+  'DIRECT10', 59.20, 0.00, 26.64, null,
+  'pending', 'upi_qr', 'pending_verification', '482910', null, 'a9f3c2e1b84d7a05e6f12c9b8d4a3017', now() - interval '12 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1102', 'rest_spice_route', 'Priya Nair', '9876500002', null, 'dine_in', '4',
+  '[{"menuItemId":"item_sr_butter_chicken","name":"Butter Chicken","price":365,"qty":1,"isVeg":false,"selectedVariant":{"name":"Full (4 pcs)","price":365}},{"menuItemId":"item_sr_butter_naan","name":"Butter Naan","price":55,"qty":3,"isVeg":true},{"menuItemId":"item_sr_masala_chaas","name":"Masala Chaas","price":79,"qty":2,"isVeg":true}]'::jsonb, 688.00, 0.00, 25.00, 35.65, 748.65,
+  null, 0.00, 0.00, 34.40, null,
+  'preparing', 'counter_cash', 'paid', null, now() - interval '30 minutes', '4b7e91d0c3a58f221e9d7b6c5a0f8342', now() - interval '35 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1103', 'rest_spice_route', 'Rohan Deshmukh', '9876500003', null, 'pickup', null,
+  '[{"menuItemId":"item_sr_paneer_tikka","name":"Paneer Tikka","price":290,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (8 pcs)","price":265},"selectedAddons":[{"name":"Mint Chutney","price":25}],"cookingNote":"Jain / no onion-garlic"},{"menuItemId":"item_sr_dal_makhani","name":"Dal Makhani (24-Hr Slow Cooked)","price":255,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (500ml)","price":255}},{"menuItemId":"item_sr_laccha_paratha","name":"Laccha Paratha","price":65,"qty":2,"isVeg":true}]'::jsonb, 675.00, 0.00, 25.00, 35.00, 735.00,
+  null, 0.00, 0.00, 33.75, null,
+  'ready', 'upi_qr', 'paid', '771204', now() - interval '75 minutes', '1f9a6e3c8d2b40759c1e6a4f8b3d2051', now() - interval '80 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1104', 'rest_spice_route', 'Sneha Reddy', '9876500004', '22 Defence Colony, HAL 2nd Stage', 'delivery', null,
+  '[{"menuItemId":"item_sr_chicken_tikka","name":"Chicken Tikka","price":315,"qty":1,"isVeg":false,"selectedVariant":{"name":"Full (8 pcs)","price":315}},{"menuItemId":"item_sr_kadhai_paneer","name":"Kadhai Paneer","price":179,"qty":1,"isVeg":true,"selectedVariant":{"name":"Half (250ml)","price":179}},{"menuItemId":"item_sr_garlic_naan","name":"Garlic Butter Naan","price":69,"qty":2,"isVeg":true}]'::jsonb, 632.00, 40.00, 25.00, 32.35, 679.35,
+  'THALI50', 50.00, 0.00, 29.10, 5,
+  'delivered', 'upi_qr', 'paid', '554019', now() - interval '1555 minutes', '8c3d7b2a5f1e9406b8d2c7a4e1f39062', now() - interval '1560 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1105', 'rest_spice_route', 'Vikram Menon', '9876500005', null, 'dine_in', '2',
+  '[{"menuItemId":"item_sr_dal_makhani","name":"Dal Makhani (24-Hr Slow Cooked)","price":255,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (500ml)","price":255}},{"menuItemId":"item_sr_jeera_rice","name":"Jeera Rice","price":245,"qty":1,"isVeg":true,"selectedVariant":{"name":"Large","price":245}},{"menuItemId":"item_sr_gulab_jamun","name":"Warm Gulab Jamun","price":119,"qty":1,"isVeg":true,"selectedVariant":{"name":"2 Pieces","price":119}}]'::jsonb, 619.00, 0.00, 25.00, 32.20, 676.20,
+  null, 0.00, 0.00, 30.95, 3,
+  'delivered', 'upi_qr', 'paid', '991843', now() - interval '3115 minutes', '3e5f8a1c7d4b2960e2a7c5d8f1b46309', now() - interval '3120 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1106', 'rest_spice_route', 'Ananya Sharma', '9876500006', '18 CMH Road, Indiranagar', 'delivery', null,
+  '[{"menuItemId":"item_sr_malai_chaap","name":"Tandoori Malai Chaap","price":245,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (8 pcs)","price":245}},{"menuItemId":"item_sr_paneer_bm","name":"Paneer Butter Masala","price":295,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (500ml)","price":295}},{"menuItemId":"item_sr_tandoori_roti","name":"Tandoori Roti","price":45,"qty":4,"isVeg":true,"selectedVariant":{"name":"Butter","price":45}}]'::jsonb, 720.00, 40.00, 25.00, 39.25, 824.25,
+  null, 0.00, 0.00, 36.00, 5,
+  'delivered', 'counter_cash', 'paid', null, now() - interval '4375 minutes', '6a1b9c4e2d8f3057c4b8e1a6f9d25074', now() - interval '4380 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1107', 'rest_spice_route', 'Karthik Iyer', '9876500007', null, 'pickup', null,
+  '[{"menuItemId":"item_sr_butter_chicken","name":"Butter Chicken","price":365,"qty":1,"isVeg":false,"selectedVariant":{"name":"Full (4 pcs)","price":365}},{"menuItemId":"item_sr_garlic_naan","name":"Garlic Butter Naan","price":69,"qty":3,"isVeg":true},{"menuItemId":"item_sr_rasmalai","name":"Rasmalai","price":139,"qty":1,"isVeg":true,"selectedVariant":{"name":"2 Pieces","price":139}}]'::jsonb, 711.00, 0.00, 25.00, 33.24, 698.14,
+  'DIRECT10', 71.10, 0.00, 32.00, 5,
+  'delivered', 'upi_qr', 'paid', '220987', null, '9d4e2f7a1b6c8305a7e2d9f4c1b68035', now() - interval '5940 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1108', 'rest_spice_route', 'Meera Kapoor', '9876500008', null, 'dine_in', '6',
+  '[{"menuItemId":"item_sr_paneer_tikka","name":"Paneer Tikka","price":265,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (8 pcs)","price":265}},{"menuItemId":"item_sr_butter_naan","name":"Butter Naan","price":55,"qty":2,"isVeg":true},{"menuItemId":"item_sr_mango_lassi","name":"Kesar Mango Lassi","price":129,"qty":2,"isVeg":true}]'::jsonb, 633.00, 0.00, 25.00, 32.90, 690.90,
+  null, 0.00, 0.00, 31.65, 4,
+  'delivered', 'upi_qr', 'paid', '618302', null, '2b7c5d8e4a9f1063e5c8b2d7a4f91046', now() - interval '7320 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1109', 'rest_spice_route', 'Siddharth Rao', '9876500009', '91 Domlur Layout, Bengaluru', 'delivery', null,
+  '[{"menuItemId":"item_sr_kadhai_paneer","name":"Kadhai Paneer","price":285,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (500ml)","price":285}},{"menuItemId":"item_sr_dal_makhani","name":"Dal Makhani (24-Hr Slow Cooked)","price":165,"qty":1,"isVeg":true,"selectedVariant":{"name":"Half (250ml)","price":165}},{"menuItemId":"item_sr_laccha_paratha","name":"Laccha Paratha","price":65,"qty":3,"isVeg":true}]'::jsonb, 645.00, 40.00, 25.00, 35.50, 745.50,
+  null, 0.00, 0.00, 32.25, 5,
+  'delivered', 'counter_cash', 'paid', null, null, '5c8d1e4f7a2b9036d8e1c5f7b2a94087', now() - interval '8940 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1091', 'rest_spice_route', 'Kavita Joshi', '9876500010', '305 Brigade Orchards, Bengaluru', 'delivery', null,
+  '[{"menuItemId":"item_sr_butter_chicken","name":"Butter Chicken","price":365,"qty":2,"isVeg":false,"selectedVariant":{"name":"Full (4 pcs)","price":365}},{"menuItemId":"item_sr_garlic_naan","name":"Garlic Butter Naan","price":69,"qty":4,"isVeg":true},{"menuItemId":"item_sr_gulab_jamun","name":"Warm Gulab Jamun","price":219,"qty":1,"isVeg":true,"selectedVariant":{"name":"4 Pieces","price":219}}]'::jsonb, 1225.00, 40.00, 25.00, 64.50, 1354.50,
+  null, 0.00, 0.00, 61.25, 5,
+  'delivered', 'upi_qr', 'paid', '330198', null, '7e2f5a8c1d4b6903f5a2e7c1d4b89012', now() - interval '26040 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-1088', 'rest_spice_route', 'Deepak Verma', '9876500011', null, 'pickup', null,
+  '[{"menuItemId":"item_sr_paneer_bm","name":"Paneer Butter Masala","price":295,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full (500ml)","price":295}},{"menuItemId":"item_sr_jeera_rice","name":"Jeera Rice","price":165,"qty":1,"isVeg":true,"selectedVariant":{"name":"Regular","price":165}},{"menuItemId":"item_sr_masala_chaas","name":"Masala Chaas","price":79,"qty":2,"isVeg":true}]'::jsonb, 618.00, 0.00, 25.00, 32.15, 675.15,
+  null, 0.00, 0.00, 30.90, 4,
+  'delivered', 'upi_qr', 'paid', '198432', null, '4d9a2c6e8f1b5073a2c9d4e8f1b65023', now() - interval '30480 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2101', 'rest_brew_crumb', 'Nisha Mehta', '9876500012', null, 'dine_in', '3',
+  '[{"menuItemId":"item_bc_cappuccino","name":"Classic Cappuccino","price":220,"qty":2,"isVeg":true,"selectedVariant":{"name":"Regular (240ml)","price":175},"selectedAddons":[{"name":"Oat Milk","price":45}]},{"menuItemId":"item_bc_biscoff_cheesecake","name":"Biscoff Cheesecake","price":265,"qty":1,"isVeg":true}]'::jsonb, 705.00, 0.00, 20.00, 30.96, 650.21,
+  'BREW15', 105.75, 0.00, 29.96, null,
+  'pending', 'upi_qr', 'pending_verification', '910421', null, '7c2d8f4a6b1e9053d4a7c8b2f6e15098', now() - interval '10 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2102', 'rest_brew_crumb', 'Arjun Malhotra', '9876500013', null, 'pickup', null,
+  '[{"menuItemId":"item_bc_cold_coffee","name":"Thick Cold Coffee","price":300,"qty":2,"isVeg":true,"selectedVariant":{"name":"Large (450ml)","price":265},"selectedAddons":[{"name":"Whipped Cream","price":35}]},{"menuItemId":"item_bc_bombay_sandwich","name":"Bombay Masala Grilled Sandwich","price":255,"qty":1,"isVeg":true,"selectedVariant":{"name":"Jumbo Club (3 Slices)","price":255}}]'::jsonb, 855.00, 0.00, 20.00, 43.75, 918.75,
+  null, 0.00, 0.00, 42.75, null,
+  'preparing', 'upi_qr', 'paid', '662145', now() - interval '23 minutes', '2e8a5c9f1d4b7603a5c8e2d9f1b46730', now() - interval '28 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2103', 'rest_brew_crumb', 'Riya Chatterjee', '9876500014', null, 'dine_in', '1',
+  '[{"menuItemId":"item_bc_alfredo","name":"Alfredo White Sauce Pasta","price":340,"qty":1,"isVeg":true,"selectedVariant":{"name":"Regular","price":295},"selectedAddons":[{"name":"Extra Cheese","price":45}]},{"menuItemId":"item_bc_garlic_bread","name":"Cheesy Garlic Bread","price":165,"qty":1,"isVeg":true,"selectedVariant":{"name":"4 Pieces","price":165}},{"menuItemId":"item_bc_espresso_tonic","name":"Espresso Tonic","price":225,"qty":1,"isVeg":true}]'::jsonb, 730.00, 0.00, 20.00, 37.50, 787.50,
+  null, 0.00, 0.00, 36.50, null,
+  'ready', 'counter_cash', 'paid', null, now() - interval '60 minutes', '9a4b7c2d5e8f1036b7c4a9d2e5f81024', now() - interval '65 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2104', 'rest_brew_crumb', 'Kabir Bhatia', '9876500015', '802 Sea Breeze, Pali Hill, Bandra', 'delivery', null,
+  '[{"menuItemId":"item_bc_paneer_burger","name":"Crispy Paneer Burger","price":275,"qty":2,"isVeg":true,"selectedAddons":[{"name":"Extra Cheese","price":40}]},{"menuItemId":"item_bc_peri_fries","name":"Peri Peri Fries","price":195,"qty":1,"isVeg":true,"selectedVariant":{"name":"Large","price":195}},{"menuItemId":"item_bc_choco_shake","name":"Belgian Chocolate Shake","price":245,"qty":1,"isVeg":true,"selectedVariant":{"name":"Regular (300ml)","price":245}}]'::jsonb, 990.00, 35.00, 20.00, 47.25, 992.25,
+  'COMBO100', 100.00, 0.00, 44.50, 5,
+  'delivered', 'upi_qr', 'paid', '449012', now() - interval '1615 minutes', '3d6e9f1a4b7c2085e9f6d3a1b4c72089', now() - interval '1620 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2105', 'rest_brew_crumb', 'Tanvi Deshpande', '9876500016', null, 'dine_in', '5',
+  '[{"menuItemId":"item_bc_hazelnut_latte","name":"Hazelnut Latte","price":265,"qty":2,"isVeg":true,"selectedVariant":{"name":"Large (350ml)","price":265}},{"menuItemId":"item_bc_croissant","name":"Butter Croissant","price":155,"qty":2,"isVeg":true}]'::jsonb, 840.00, 0.00, 20.00, 43.00, 903.00,
+  null, 0.00, 0.00, 42.00, 5,
+  'delivered', 'upi_qr', 'paid', '382914', null, '6b9c2d5e8f1a4073c2d9b6e5f8a14076', now() - interval '2940 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2106', 'rest_brew_crumb', 'Aditya Joshi', '9876500017', null, 'pickup', null,
+  '[{"menuItemId":"item_bc_arrabbiata","name":"Arrabbiata Penne","price":355,"qty":1,"isVeg":true,"selectedVariant":{"name":"Large","price":355}},{"menuItemId":"item_bc_iced_americano","name":"Iced Americano","price":165,"qty":2,"isVeg":true,"selectedVariant":{"name":"Regular (300ml)","price":165}}]'::jsonb, 685.00, 0.00, 20.00, 35.25, 740.25,
+  null, 0.00, 0.00, 34.25, 3,
+  'delivered', 'counter_cash', 'paid', null, null, '1a4b7c9d2e5f8306b7c1a4d9e2f58301', now() - interval '4620 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2107', 'rest_brew_crumb', 'Pooja Sethi', '9876500018', '19 Carter Road, Bandra West', 'delivery', null,
+  '[{"menuItemId":"item_bc_brownie","name":"Dark Chocolate Brownie","price":230,"qty":2,"isVeg":true,"selectedAddons":[{"name":"Vanilla Ice Cream Scoop","price":55}]},{"menuItemId":"item_bc_cappuccino","name":"Classic Cappuccino","price":225,"qty":1,"isVeg":true,"selectedVariant":{"name":"Large (350ml)","price":225}}]'::jsonb, 685.00, 35.00, 20.00, 31.86, 669.11,
+  'BREW15', 102.75, 0.00, 29.11, 5,
+  'delivered', 'upi_qr', 'paid', '774301', null, '8e1f4a7b2c5d9603f4a8e1b2c5d96034', now() - interval '5880 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2108', 'rest_brew_crumb', 'Manav Shah', '9876500019', null, 'dine_in', '2',
+  '[{"menuItemId":"item_bc_bombay_sandwich","name":"Bombay Masala Grilled Sandwich","price":195,"qty":2,"isVeg":true,"selectedVariant":{"name":"Regular (2 Slices)","price":195}},{"menuItemId":"item_bc_cold_coffee","name":"Thick Cold Coffee","price":210,"qty":2,"isVeg":true,"selectedVariant":{"name":"Regular (300ml)","price":210}}]'::jsonb, 810.00, 0.00, 20.00, 41.50, 871.50,
+  null, 0.00, 0.00, 40.50, 4,
+  'delivered', 'upi_qr', 'paid', '520918', null, '5f8a1b4c7d2e9306a1b5f8c7d2e93067', now() - interval '7440 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2109', 'rest_brew_crumb', 'Ishita Sen', '9876500020', '42 Hill Road, Bandra West', 'delivery', null,
+  '[{"menuItemId":"item_bc_alfredo","name":"Alfredo White Sauce Pasta","price":375,"qty":1,"isVeg":true,"selectedVariant":{"name":"Large","price":375}},{"menuItemId":"item_bc_biscoff_cheesecake","name":"Biscoff Cheesecake","price":265,"qty":1,"isVeg":true},{"menuItemId":"item_bc_iced_americano","name":"Iced Americano","price":165,"qty":1,"isVeg":true}]'::jsonb, 805.00, 35.00, 20.00, 43.00, 903.00,
+  null, 0.00, 0.00, 40.25, 5,
+  'delivered', 'counter_cash', 'paid', null, null, '4c7d1e5f8a2b6903d1e4c7f8a2b69038', now() - interval '8760 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2085', 'rest_brew_crumb', 'Zoya Khan', '9876500001', null, 'pickup', null,
+  '[{"menuItemId":"item_bc_hazelnut_latte","name":"Hazelnut Latte","price":215,"qty":2,"isVeg":true,"selectedVariant":{"name":"Regular (240ml)","price":215}},{"menuItemId":"item_bc_croissant","name":"Butter Croissant","price":155,"qty":2,"isVeg":true},{"menuItemId":"item_bc_brownie","name":"Dark Chocolate Brownie","price":175,"qty":1,"isVeg":true}]'::jsonb, 915.00, 0.00, 20.00, 46.75, 981.75,
+  null, 0.00, 0.00, 45.75, 5,
+  'delivered', 'upi_qr', 'paid', '291844', null, '2d5e8f1a4b7c9306e8f2d5a4b7c93061', now() - interval '24540 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-2081', 'rest_brew_crumb', 'Devansh Parekh', '9876500003', '11 Turner Road, Bandra West', 'delivery', null,
+  '[{"menuItemId":"item_bc_choco_shake","name":"Belgian Chocolate Shake","price":299,"qty":2,"isVeg":true,"selectedVariant":{"name":"Large (450ml)","price":299}},{"menuItemId":"item_bc_garlic_bread","name":"Cheesy Garlic Bread","price":225,"qty":1,"isVeg":true,"selectedVariant":{"name":"6 Pieces","price":225}}]'::jsonb, 823.00, 35.00, 20.00, 43.90, 921.90,
+  null, 0.00, 0.00, 41.15, 5,
+  'delivered', 'upi_qr', 'paid', '817263', null, '9b2c5d8e1f4a7306c5d9b2e1f4a73062', now() - interval '31860 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3101', 'rest_nizams_biryani', 'Farhan Siddiqui', '9876500002', 'Plot 88, Road No. 7, Banjara Hills', 'delivery', null,
+  '[{"menuItemId":"item_nb_chicken_dum","name":"Hyderabadi Chicken Dum Biryani","price":389,"qty":2,"isVeg":false,"selectedVariant":{"name":"Regular","price":329},"selectedAddons":[{"name":"Extra Salan","price":35},{"name":"Boiled Egg","price":25}],"cookingNote":"Double masala, medium spicy"},{"menuItemId":"item_nb_rose_lassi","name":"Sweet Rose Lassi","price":119,"qty":2,"isVeg":true}]'::jsonb, 1016.00, 40.00, 30.00, 44.14, 926.94,
+  'BIRYANI20', 203.20, 0.00, 40.64, null,
+  'pending', 'upi_qr', 'pending_verification', '734902', null, 'd5f1a8c3e7b24906c8a2f5d1e9b47362', now() - interval '15 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3102', 'rest_nizams_biryani', 'Srinivas Rao', '9876500004', null, 'dine_in', '2',
+  '[{"menuItemId":"item_nb_mutton_dum","name":"Nizami Mutton Dum Biryani","price":649,"qty":1,"isVeg":false,"selectedVariant":{"name":"Jumbo","price":619},"selectedAddons":[{"name":"Extra Raita","price":30}]},{"menuItemId":"item_nb_chicken_65","name":"Chicken 65","price":259,"qty":1,"isVeg":false,"selectedVariant":{"name":"Full","price":259}},{"menuItemId":"item_nb_double_meetha","name":"Double ka Meetha","price":139,"qty":2,"isVeg":true}]'::jsonb, 1186.00, 0.00, 30.00, 60.80, 1276.80,
+  null, 0.00, 0.00, 59.30, null,
+  'preparing', 'counter_cash', 'paid', null, now() - interval '35 minutes', 'c3e6f9a2b5d81407f9a3c6b2d5e81408', now() - interval '40 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3103', 'rest_nizams_biryani', 'Aisha Begum', '9876500005', null, 'pickup', null,
+  '[{"menuItemId":"item_nb_chicken_handi","name":"Chicken Family Handi (Serves 4)","price":994,"qty":1,"isVeg":false,"selectedVariant":{"name":"Family Handi (Serves 4)","price":899},"selectedAddons":[{"name":"Extra Salan","price":50},{"name":"Extra Raita","price":45}]},{"menuItemId":"item_nb_galouti","name":"Mutton Galouti Kebab","price":349,"qty":1,"isVeg":false,"selectedVariant":{"name":"Full (8 pcs)","price":349}}]'::jsonb, 1343.00, 0.00, 30.00, 63.65, 1336.65,
+  'HANDI100', 100.00, 0.00, 62.15, null,
+  'ready', 'upi_qr', 'paid', '441820', now() - interval '90 minutes', 'e7a1b4c8d2f59306a1b7e4c8d2f59307', now() - interval '95 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3104', 'rest_nizams_biryani', 'Prashanth Reddy', '9876500006', '404 Jubilee Residency, Road 36', 'delivery', null,
+  '[{"menuItemId":"item_nb_fry_piece","name":"Chicken Fry Piece Biryani","price":349,"qty":2,"isVeg":false,"selectedVariant":{"name":"Regular","price":349}},{"menuItemId":"item_nb_salan","name":"Mirchi ka Salan","price":99,"qty":1,"isVeg":true},{"menuItemId":"item_nb_shahi_tukda","name":"Shahi Tukda","price":149,"qty":1,"isVeg":true}]'::jsonb, 946.00, 40.00, 30.00, 50.80, 1066.80,
+  null, 0.00, 0.00, 47.30, 5,
+  'delivered', 'upi_qr', 'paid', '609283', now() - interval '1495 minutes', 'f2b5c8d1e4a76903b5c2f8d1e4a76904', now() - interval '1500 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3105', 'rest_nizams_biryani', 'Harsha Vardhan', '9876500007', null, 'dine_in', '5',
+  '[{"menuItemId":"item_nb_subz_dum","name":"Subz Zafrani Dum Biryani","price":269,"qty":2,"isVeg":true,"selectedVariant":{"name":"Regular","price":269}},{"menuItemId":"item_nb_paneer_65","name":"Paneer 65","price":229,"qty":1,"isVeg":true,"selectedVariant":{"name":"Full","price":229}},{"menuItemId":"item_nb_raita","name":"Burhani Garlic Raita","price":79,"qty":2,"isVeg":true}]'::jsonb, 925.00, 0.00, 30.00, 47.75, 1002.75,
+  null, 0.00, 0.00, 46.25, 5,
+  'delivered', 'counter_cash', 'paid', null, null, 'a8c1d4e7f2b59603c1d8a4e7f2b59605', now() - interval '3060 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3106', 'rest_nizams_biryani', 'Nadia Mirza', '9876500008', '12 Somajiguda Enclave, Hyderabad', 'delivery', null,
+  '[{"menuItemId":"item_nb_veg_handi","name":"Veg Royal Handi (Serves 4)","price":749,"qty":1,"isVeg":true,"selectedVariant":{"name":"Family Handi (Serves 4)","price":749}},{"menuItemId":"item_nb_rose_lassi","name":"Sweet Rose Lassi","price":119,"qty":2,"isVeg":true}]'::jsonb, 987.00, 40.00, 30.00, 47.85, 1004.85,
+  'HANDI100', 100.00, 0.00, 44.35, 2,
+  'delivered', 'upi_qr', 'paid', '883214', null, 'b4d7e1f5a8c23906d7e4b1f5a8c23907', now() - interval '4440 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3107', 'rest_nizams_biryani', 'Naveen Kumar', '9876500009', null, 'pickup', null,
+  '[{"menuItemId":"item_nb_egg_dum","name":"Egg Dum Biryani","price":239,"qty":2,"isVeg":false,"selectedVariant":{"name":"Regular (2 Eggs)","price":239}},{"menuItemId":"item_nb_masala_eggs","name":"Double Masala Boiled Eggs","price":129,"qty":1,"isVeg":false,"selectedVariant":{"name":"4 Eggs","price":129}}]'::jsonb, 607.00, 0.00, 30.00, 31.85, 668.85,
+  null, 0.00, 0.00, 30.35, 5,
+  'delivered', 'upi_qr', 'paid', '154920', null, '6e9f2a5b8c1d4703f2a6e9b5c8d14708', now() - interval '5820 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3108', 'rest_nizams_biryani', 'Sameer Ali', '9876500011', null, 'dine_in', '4',
+  '[{"menuItemId":"item_nb_mutton_dum","name":"Nizami Mutton Dum Biryani","price":474,"qty":2,"isVeg":false,"selectedVariant":{"name":"Regular","price":429},"selectedAddons":[{"name":"Double Masala","price":45}]},{"menuItemId":"item_nb_double_meetha","name":"Double ka Meetha","price":139,"qty":2,"isVeg":true}]'::jsonb, 1226.00, 0.00, 30.00, 62.80, 1318.80,
+  null, 0.00, 0.00, 61.30, 5,
+  'delivered', 'counter_cash', 'paid', null, null, '8a2b5c9d3e6f1407b5c8a2d9e3f61409', now() - interval '7380 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3109', 'rest_nizams_biryani', 'Swathi Goud', '9876500012', '71 Srinagar Colony, Hyderabad', 'delivery', null,
+  '[{"menuItemId":"item_nb_paneer_biryani","name":"Paneer Tikka Biryani","price":299,"qty":2,"isVeg":true,"selectedVariant":{"name":"Regular","price":299}},{"menuItemId":"item_nb_raita","name":"Burhani Garlic Raita","price":79,"qty":1,"isVeg":true},{"menuItemId":"item_nb_shahi_tukda","name":"Shahi Tukda","price":149,"qty":1,"isVeg":true}]'::jsonb, 826.00, 40.00, 30.00, 36.54, 767.34,
+  'BIRYANI20', 165.20, 0.00, 33.04, 4,
+  'delivered', 'upi_qr', 'paid', '391048', null, '1c4d7e2f5a8b9603d7e1c4f2a5b89610', now() - interval '8880 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3089', 'rest_nizams_biryani', 'Imran Qureshi', '9876500014', '28 Masab Tank, Hyderabad', 'delivery', null,
+  '[{"menuItemId":"item_nb_chicken_dum","name":"Hyderabadi Chicken Dum Biryani","price":479,"qty":2,"isVeg":false,"selectedVariant":{"name":"Jumbo","price":479}},{"menuItemId":"item_nb_chicken_65","name":"Chicken 65","price":259,"qty":1,"isVeg":false,"selectedVariant":{"name":"Full","price":259}},{"menuItemId":"item_nb_rose_lassi","name":"Sweet Rose Lassi","price":119,"qty":2,"isVeg":true}]'::jsonb, 1455.00, 40.00, 30.00, 76.25, 1601.25,
+  null, 0.00, 0.00, 72.75, 5,
+  'delivered', 'upi_qr', 'paid', '558290', null, '3f6a9b2c5d8e1704a9b3f6c2d5e81711', now() - interval '23340 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, order_type, table_number,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  coupon_code, discount_amount, loyalty_redeemed, loyalty_earned, customer_rating,
+  status, payment_method, payment_status, upi_ref, ebill_sent_at, public_bill_token, created_at
+) VALUES (
+  'ORD-3082', 'rest_nizams_biryani', 'Lakshmi Narayana', '9876500016', null, 'pickup', null,
+  '[{"menuItemId":"item_nb_chicken_handi","name":"Chicken Family Handi (Serves 4)","price":899,"qty":1,"isVeg":false,"selectedVariant":{"name":"Family Handi (Serves 4)","price":899}},{"menuItemId":"item_nb_salan","name":"Mirchi ka Salan","price":99,"qty":2,"isVeg":true}]'::jsonb, 1097.00, 0.00, 30.00, 56.35, 1183.35,
+  null, 0.00, 0.00, 54.85, 5,
+  'delivered', 'counter_cash', 'paid', null, null, '5b8c1d4e7f2a9306c1d5b8e4f7a29312', now() - interval '28920 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  delivery_address = EXCLUDED.delivery_address,
+  order_type = EXCLUDED.order_type,
+  table_number = EXCLUDED.table_number,
+  items = EXCLUDED.items,
+  subtotal = EXCLUDED.subtotal,
+  delivery_fee = EXCLUDED.delivery_fee,
+  packaging_fee = EXCLUDED.packaging_fee,
+  gst_amount = EXCLUDED.gst_amount,
+  grand_total = EXCLUDED.grand_total,
+  coupon_code = EXCLUDED.coupon_code,
+  discount_amount = EXCLUDED.discount_amount,
+  loyalty_redeemed = EXCLUDED.loyalty_redeemed,
+  loyalty_earned = EXCLUDED.loyalty_earned,
+  customer_rating = EXCLUDED.customer_rating,
+  status = EXCLUDED.status,
+  payment_method = EXCLUDED.payment_method,
+  payment_status = EXCLUDED.payment_status,
+  upi_ref = EXCLUDED.upi_ref,
+  ebill_sent_at = EXCLUDED.ebill_sent_at,
+  public_bill_token = EXCLUDED.public_bill_token,
+  created_at = EXCLUDED.created_at;
+
+-- 7. CUSTOMER FEEDBACK (12 rows: 4 per restaurant mixing 5-star praise & private 2-3 star notes)
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_sr_1', 'rest_spice_route', 'ORD-1104', 'Sneha Reddy', '9876500004', 5, 'Butter chicken and garlic naan arrived piping hot in 25 minutes. Way better than ordering on apps!', now() - interval '1 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_sr_2', 'rest_spice_route', 'ORD-1105', 'Vikram Menon', '9876500005', 3, 'Dal Makhani was super creamy, though gulab jamun syrup leaked slightly in the delivery bag.', now() - interval '2 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_sr_3', 'rest_spice_route', 'ORD-1106', 'Ananya Sharma', '9876500006', 5, 'Loved the Malai Chaap and easy UPI payment right on the table QR.', now() - interval '3 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_sr_4', 'rest_spice_route', 'ORD-1107', 'Karthik Iyer', '9876500007', 5, 'Instant WhatsApp e-Bill with GSTIN saved us time for our office dinner reimbursement.', now() - interval '4 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_bc_1', 'rest_brew_crumb', 'ORD-2104', 'Kabir Bhatia', '9876500015', 5, 'Crispy Paneer Burger and Peri Peri Fries were still crunchy on delivery. Huge fan!', now() - interval '1 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_bc_2', 'rest_brew_crumb', 'ORD-2105', 'Tanvi Deshpande', '9876500016', 5, 'Best Hazelnut Latte in Bandra. Ordering straight from the table QR was effortless.', now() - interval '2 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_bc_3', 'rest_brew_crumb', 'ORD-2106', 'Aditya Joshi', '9876500017', 3, 'Great Arrabbiata flavour, please pack extra chilli flakes and tissues for pickup orders.', now() - interval '3 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_bc_4', 'rest_brew_crumb', 'ORD-2107', 'Pooja Sethi', '9876500018', 5, 'Warm brownie with vanilla scoop + BREW15 coupon made our Friday evening!', now() - interval '4 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_nb_1', 'rest_nizams_biryani', 'ORD-3104', 'Prashanth Reddy', '9876500006', 5, 'Authentic kachchi dum aroma! Chicken Fry Piece Biryani reminded me of Old City weddings.', now() - interval '1 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_nb_2', 'rest_nizams_biryani', 'ORD-3105', 'Harsha Vardhan', '9876500007', 5, 'Ordered Subz Zafrani Biryani and Paneer 65 for our team lunch—super fast table service.', now() - interval '2 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_nb_3', 'rest_nizams_biryani', 'ORD-3106', 'Nadia Mirza', '9876500008', 2, 'The handi biryani tasted wonderful, but extra raita cup was missing from our family pack.', now() - interval '3 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+INSERT INTO public.customer_feedback (
+  id, restaurant_id, order_id, customer_name, customer_phone, rating, comment, created_at
+) VALUES (
+  'fb_nb_4', 'rest_nizams_biryani', 'ORD-3107', 'Naveen Kumar', '9876500009', 5, 'Zero commission ordering with instant UPI receipt and Shahi Tukda to finish—10/10!', now() - interval '4 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  restaurant_id = EXCLUDED.restaurant_id,
+  order_id = EXCLUDED.order_id,
+  customer_name = EXCLUDED.customer_name,
+  customer_phone = EXCLUDED.customer_phone,
+  rating = EXCLUDED.rating,
+  comment = EXCLUDED.comment,
+  created_at = EXCLUDED.created_at;
+
+COMMIT;

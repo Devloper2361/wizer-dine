@@ -1,0 +1,6 @@
+{
+  "name": "ThaliDesk",
+  "description": "White-label multi-tenant restaurant ordering platform for the Indian market with Super Admin, Owner Dashboard, and mobile-first Customer Storefront.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
