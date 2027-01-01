@@ -10,21 +10,39 @@ import {
   Gift,
   ShoppingBag,
   IndianRupee,
-  MessageSquareWarning,
   Heart,
+  ShieldCheck,
+  ShieldOff,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  AlertCircle,
+  Save,
+  Settings2,
 } from 'lucide-react';
 import { formatINR, formatOrderDate, formatOrderTime } from '@/src/lib/billing';
 import { buildCustomersCsv } from '@/src/lib/csv';
 import { countFavoritesByPhoneForRestaurant } from '@/src/lib/customerQuickReorder';
 import {
+  buildWhatsAppApologyUrl,
+  computeFeedbackMetrics,
+  normalizeFeedbackResolutionStatus,
+  normalizeFeedbackRoutingAction,
+  normalizeFeedbackThreshold,
+  validateGoogleReviewUrl,
+} from '@/src/lib/feedbackShield';
+import {
   buildCustomerCrmList,
   buildWhatsAppOfferUrl,
   formatCouponLabel,
 } from '@/src/lib/growth';
+import { dataService } from '@/src/services/dataService';
 import type {
   Coupon,
   CustomerFavorite,
   CustomerFeedback,
+  FeedbackPositiveThreshold,
+  FeedbackResolutionStatus,
   Order,
   Restaurant,
 } from '@/src/types';
@@ -36,6 +54,10 @@ interface CrmTabProps {
   feedback: CustomerFeedback[];
   customerQuickReorderEnabled?: boolean;
   customerFavorites?: CustomerFavorite[];
+  feedbackShieldEnabled?: boolean;
+  onUpdateRestaurant?: (
+    patch: Partial<Omit<Restaurant, 'id' | 'createdAt'>>
+  ) => Promise<void> | void;
 }
 
 export function CrmTab({
@@ -45,6 +67,8 @@ export function CrmTab({
   feedback,
   customerQuickReorderEnabled = true,
   customerFavorites = [],
+  feedbackShieldEnabled = true,
+  onUpdateRestaurant,
 }: CrmTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const activeCoupons = useMemo(
@@ -54,6 +78,33 @@ export function CrmTab({
   const [selectedCouponId, setSelectedCouponId] = useState<string>(
     activeCoupons[0]?.id || ''
   );
+
+  // Module #17: Private Feedback Shield local UI state
+  const [feedbackFilter, setFeedbackFilter] = useState<
+    'all' | 'open' | 'resolved' | 'positive'
+  >('all');
+  const [localFeedbackOverrides, setLocalFeedbackOverrides] = useState<
+    Record<string, CustomerFeedback>
+  >({});
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [busyFeedbackId, setBusyFeedbackId] = useState<string | null>(null);
+  const [feedbackBanner, setFeedbackBanner] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [showShieldSettings, setShowShieldSettings] = useState(false);
+  const [reviewUrlDraft, setReviewUrlDraft] = useState(
+    restaurant.googleReviewUrl ?? ''
+  );
+  const [thresholdDraft, setThresholdDraft] = useState<FeedbackPositiveThreshold>(
+    normalizeFeedbackThreshold(restaurant.feedbackPositiveThreshold)
+  );
+  const [shieldActiveDraft, setShieldActiveDraft] = useState<boolean>(
+    restaurant.feedbackShieldEnabled !== false
+  );
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const [settingsSaved, setSettingsSaved] = useState(false);
 
   const loyaltyPct =
     restaurant.loyaltyEnabled === false ? 0 : restaurant.loyaltyPercent ?? 5;
@@ -99,13 +150,119 @@ export function CrmTab({
     [activeCoupons, selectedCouponId]
   );
 
-  const sortedFeedback = useMemo(
-    () =>
-      [...feedback].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      ),
-    [feedback]
+  const mergedFeedback = useMemo(() => {
+    const mapped = feedback.map((entry) => localFeedbackOverrides[entry.id] ?? entry);
+    return mapped.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [feedback, localFeedbackOverrides]);
+
+  const feedbackMetrics = useMemo(
+    () => computeFeedbackMetrics(mergedFeedback),
+    [mergedFeedback]
   );
+
+  const filteredFeedback = useMemo(() => {
+    const threshold = normalizeFeedbackThreshold(restaurant.feedbackPositiveThreshold);
+    return mergedFeedback.filter((entry) => {
+      const action = normalizeFeedbackRoutingAction(
+        entry.routingAction,
+        entry.rating,
+        threshold
+      );
+      const status = normalizeFeedbackResolutionStatus(entry.resolutionStatus);
+      switch (feedbackFilter) {
+        case 'open':
+          return action === 'private_manager' && status !== 'resolved';
+        case 'resolved':
+          return action === 'private_manager' && status === 'resolved';
+        case 'positive':
+          return action === 'google_review';
+        default:
+          return true;
+      }
+    });
+  }, [mergedFeedback, feedbackFilter, restaurant.feedbackPositiveThreshold]);
+
+  const handleFeedbackUpdate = async (
+    entry: CustomerFeedback,
+    patch: { resolutionStatus?: FeedbackResolutionStatus; managerNote?: string }
+  ) => {
+    setBusyFeedbackId(entry.id);
+    setFeedbackBanner(null);
+    try {
+      const updated = await dataService.updateOwnerFeedbackItem(
+        restaurant.id,
+        entry.id,
+        patch
+      );
+      setLocalFeedbackOverrides((prev) => ({ ...prev, [entry.id]: updated }));
+      setFeedbackBanner({
+        type: 'ok',
+        text:
+          patch.resolutionStatus === 'resolved'
+            ? `Marked ${entry.orderId || 'feedback'} as resolved.`
+            : patch.resolutionStatus === 'acknowledged'
+              ? `Acknowledged feedback from ${entry.customerName}.`
+              : 'Saved manager resolution note.',
+      });
+    } catch (err) {
+      // Fallback safely in local state if the row only exists in browser localStorage
+      const nextStatus =
+        patch.resolutionStatus ??
+        normalizeFeedbackResolutionStatus(entry.resolutionStatus);
+      const fallback: CustomerFeedback = {
+        ...entry,
+        resolutionStatus: nextStatus,
+        managerNote:
+          patch.managerNote !== undefined ? patch.managerNote : entry.managerNote ?? '',
+        updatedAt: new Date().toISOString(),
+        resolvedAt: nextStatus === 'resolved' ? new Date().toISOString() : null,
+      };
+      setLocalFeedbackOverrides((prev) => ({ ...prev, [entry.id]: fallback }));
+      setFeedbackBanner({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Saved locally — server sync failed.',
+      });
+    } finally {
+      setBusyFeedbackId(null);
+    }
+  };
+
+  const handleSaveShieldSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSettingsError('');
+    setSettingsSaved(false);
+    const urlCheck = validateGoogleReviewUrl(reviewUrlDraft);
+    if (!urlCheck.valid) {
+      setSettingsError(urlCheck.error);
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      const saved = await dataService.updateOwnerFeedbackSettings(restaurant.id, {
+        googleReviewUrl: urlCheck.url,
+        feedbackPositiveThreshold: thresholdDraft,
+        feedbackShieldEnabled: shieldActiveDraft,
+      });
+      setReviewUrlDraft(saved.googleReviewUrl);
+      await onUpdateRestaurant?.({
+        googleReviewUrl: saved.googleReviewUrl,
+        feedbackPositiveThreshold: saved.feedbackPositiveThreshold,
+        feedbackShieldEnabled: saved.feedbackShieldEnabled,
+      });
+      setSettingsSaved(true);
+    } catch (err) {
+      setSettingsError(
+        err instanceof Error ? err.message : 'Could not save Feedback Shield settings.'
+      );
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   const handleExportCsv = () => {
     const csv = buildCustomersCsv(filteredCustomers, restaurant.name);
@@ -330,70 +487,469 @@ export function CrmTab({
         )}
       </section>
 
-      {/* Private Customer Feedback (1–3 Star Ratings) */}
-      <section className="bg-white border border-zinc-200/70 rounded-2xl shadow-[0_2px_12px_rgba(0,0,0,0.04)] overflow-hidden">
-        <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <MessageSquareWarning className="w-4 h-4 text-amber-600" />
-            <h3 className="text-sm font-bold text-zinc-900">
-              Private Customer Feedback (1–3 Stars)
-            </h3>
+      {/* Module #17: Private Feedback Shield & Google Review Booster */}
+      <section
+        data-testid="feedback-shield-section"
+        className="bg-white border border-zinc-200/70 rounded-2xl shadow-[0_2px_12px_rgba(0,0,0,0.04)] overflow-hidden"
+      >
+        <div className="px-5 py-4 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            {feedbackShieldEnabled ? (
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <ShieldOff className="w-4 h-4 text-amber-600 shrink-0" />
+            )}
+            <div>
+              <h3 className="text-sm font-bold text-zinc-900">
+                Private Feedback Shield &amp; Google Reviews
+              </h3>
+              <p className="text-[11px] text-zinc-500">
+                {feedbackShieldEnabled
+                  ? `Ratings below ${thresholdDraft}★ go privately to your manager inbox · ${thresholdDraft}–5★ redirect to Google Reviews.`
+                  : 'Module is paused by Super Admin. All saved feedback, notes, and your Google Review link remain safely preserved.'}
+              </p>
+            </div>
           </div>
-          <span className="text-xs font-semibold text-zinc-500 tabular-nums">
-            {sortedFeedback.length} {sortedFeedback.length === 1 ? 'note' : 'notes'}
-          </span>
+
+          {feedbackShieldEnabled && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowShieldSettings((prev) => !prev);
+                setSettingsSaved(false);
+                setSettingsError('');
+              }}
+              data-testid="toggle-shield-settings-button"
+              className="h-8 px-3 rounded-lg border border-zinc-200/80 bg-white text-xs font-semibold text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 transition-colors"
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              {showShieldSettings ? 'Hide Settings' : 'Shield Settings'}
+            </button>
+          )}
         </div>
 
-        {sortedFeedback.length === 0 ? (
+        {/* Soft-disabled preservation notice */}
+        {!feedbackShieldEnabled && (
+          <div
+            data-testid="feedback-shield-disabled-banner"
+            className="mx-5 my-4 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-950"
+          >
+            <ShieldOff className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">
+                Private Feedback Shield is currently turned OFF
+              </p>
+              <p className="text-[11px] text-amber-900/90">
+                Customer rating widgets and feedback submission routes are paused. None of your{' '}
+                {mergedFeedback.length} saved feedback entries, manager resolution notes, or
+                Google Review URL ({restaurant.googleReviewUrl || 'not configured'}) have been
+                deleted.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Settings Panel (only when feature ON) */}
+        {feedbackShieldEnabled && showShieldSettings && (
+          <form
+            onSubmit={(e) => void handleSaveShieldSettings(e)}
+            data-testid="feedback-shield-settings-form"
+            className="px-5 py-4 bg-zinc-50/80 border-b border-zinc-100 space-y-3"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <label className="space-y-1 text-xs">
+                <span className="font-semibold text-zinc-700">
+                  Google Review Link (HTTPS only)
+                </span>
+                <input
+                  type="url"
+                  value={reviewUrlDraft}
+                  onChange={(e) => {
+                    setReviewUrlDraft(e.target.value);
+                    setSettingsError('');
+                    setSettingsSaved(false);
+                  }}
+                  placeholder="https://g.page/r/your-restaurant/review"
+                  data-testid="shield-google-url-input"
+                  className="w-full h-9 px-3 rounded-xl border border-zinc-200/80 bg-white text-xs font-mono text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1 text-xs">
+                  <span className="font-semibold text-zinc-700">
+                    Google Redirect Threshold
+                  </span>
+                  <select
+                    value={thresholdDraft}
+                    onChange={(e) =>
+                      setThresholdDraft(
+                        normalizeFeedbackThreshold(Number(e.target.value))
+                      )
+                    }
+                    data-testid="shield-threshold-select"
+                    className="w-full h-9 px-3 rounded-xl border border-zinc-200/80 bg-white text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                  >
+                    <option value={4}>4 &amp; 5 Stars</option>
+                    <option value={5}>5 Stars Only</option>
+                  </select>
+                </label>
+
+                <label className="flex items-center gap-2 pt-5 text-xs font-semibold text-zinc-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={shieldActiveDraft}
+                    onChange={(e) => setShieldActiveDraft(e.target.checked)}
+                    className="w-4 h-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
+                  />
+                  Show on Storefront
+                </label>
+              </div>
+            </div>
+
+            {settingsError && (
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200/80 rounded-xl px-3 py-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{settingsError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-zinc-500">
+                Trusted hosts: <code className="font-mono">g.page</code>,{' '}
+                <code className="font-mono">maps.app.goo.gl</code>,{' '}
+                <code className="font-mono">search.google.com</code>
+              </span>
+              <div className="flex items-center gap-2">
+                {settingsSaved && (
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    Settings saved!
+                  </span>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  data-testid="save-shield-settings-button"
+                  className="h-8 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {savingSettings ? 'Saving...' : 'Save Settings'}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {/* 4-Card KPI Strip */}
+        <div className="px-5 py-4 grid grid-cols-2 lg:grid-cols-4 gap-3 border-b border-zinc-100">
+          <div className="rounded-xl border border-zinc-200/70 bg-zinc-50/50 p-3.5">
+            <p className="text-[11px] font-medium text-zinc-500">Average Rating</p>
+            <p className="text-lg font-bold text-zinc-900 tabular-nums mt-1 inline-flex items-center gap-1">
+              <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+              {feedbackMetrics.totalCount > 0
+                ? feedbackMetrics.averageRating.toFixed(1)
+                : '—'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-200/70 bg-amber-50/40 p-3.5">
+            <p className="text-[11px] font-medium text-amber-800">
+              Private Saves (Open)
+            </p>
+            <p className="text-lg font-bold text-amber-950 tabular-nums mt-1">
+              {feedbackMetrics.openPrivateCount}
+              <span className="text-xs font-normal text-amber-700 ml-1">
+                / {feedbackMetrics.privateCount}
+              </span>
+            </p>
+          </div>
+          <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/40 p-3.5">
+            <p className="text-[11px] font-medium text-emerald-800">
+              Google Prompts Sent
+            </p>
+            <p className="text-lg font-bold text-emerald-950 tabular-nums mt-1">
+              {feedbackMetrics.positiveCount}
+            </p>
+          </div>
+          <div className="rounded-xl border border-zinc-200/70 bg-zinc-50/50 p-3.5">
+            <p className="text-[11px] font-medium text-zinc-500">
+              Google Clicks · Resolved
+            </p>
+            <p className="text-lg font-bold text-zinc-900 tabular-nums mt-1">
+              {feedbackMetrics.googleClicksCount}
+              <span className="text-xs font-normal text-zinc-500 ml-1.5">
+                · {feedbackMetrics.resolutionRatePercent}%
+              </span>
+            </p>
+          </div>
+        </div>
+
+        {/* Filter Pills */}
+        <div className="px-5 py-3 border-b border-zinc-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: 'all', label: `All (${mergedFeedback.length})` },
+                { id: 'open', label: `Needs Action (${feedbackMetrics.openPrivateCount})` },
+                { id: 'resolved', label: `Resolved (${feedbackMetrics.resolvedPrivateCount})` },
+                { id: 'positive', label: `4–5★ Positive (${feedbackMetrics.positiveCount})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFeedbackFilter(tab.id)}
+                data-testid={`feedback-filter-${tab.id}`}
+                className={`h-7 px-3 rounded-full text-[11px] font-semibold border transition-colors ${
+                  feedbackFilter === tab.id
+                    ? 'bg-zinc-900 text-white border-zinc-900'
+                    : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {feedbackBanner && (
+            <span
+              className={`text-[11px] font-medium ${
+                feedbackBanner.type === 'ok' ? 'text-emerald-700' : 'text-amber-700'
+              }`}
+            >
+              {feedbackBanner.text}
+            </span>
+          )}
+        </div>
+
+        {filteredFeedback.length === 0 ? (
           <div className="py-10 px-6 text-center text-xs text-zinc-500">
-            No private low-rating feedback received yet. Happy diners (4–5 stars) are directed to
-            your Google Review page.
+            No feedback entries match this filter yet.
           </div>
         ) : (
           <div className="divide-y divide-zinc-100">
-            {sortedFeedback.map((entry) => (
-              <div
-                key={entry.id}
-                data-testid={`feedback-row-${entry.orderId}`}
-                className="px-5 py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-zinc-900">{entry.customerName}</span>
-                    <span className="font-mono text-[11px] text-zinc-500">
-                      {entry.orderId}
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200/80 text-amber-800 text-[11px] font-semibold tabular-nums">
-                      <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                      {entry.rating}/5
-                    </span>
-                  </div>
-                  <p className="text-xs text-zinc-700 leading-relaxed">
-                    {entry.comment || 'No written comment provided.'}
-                  </p>
-                  <div className="text-[11px] text-zinc-400 tabular-nums">
-                    {formatOrderDate(entry.createdAt)} {formatOrderTime(entry.createdAt)} ·{' '}
-                    <span className="font-mono">{entry.customerPhone}</span>
-                  </div>
-                </div>
+            {filteredFeedback.map((entry) => {
+              const threshold = normalizeFeedbackThreshold(
+                restaurant.feedbackPositiveThreshold
+              );
+              const routing = normalizeFeedbackRoutingAction(
+                entry.routingAction,
+                entry.rating,
+                threshold
+              );
+              const status = normalizeFeedbackResolutionStatus(
+                entry.resolutionStatus
+              );
+              const isPrivate = routing === 'private_manager';
+              const noteDraft =
+                noteDrafts[entry.id] !== undefined
+                  ? noteDrafts[entry.id]
+                  : entry.managerNote ?? '';
+              const apologyUrl = buildWhatsAppApologyUrl(
+                entry.customerPhone,
+                restaurant.name,
+                entry.orderId
+              );
+              const isBusy = busyFeedbackId === entry.id;
 
-                <a
-                  href={buildWhatsAppOfferUrl({
-                    customerPhone: entry.customerPhone,
-                    customerName: entry.customerName,
-                    restaurantName: restaurant.name,
-                    coupon: selectedCoupon,
-                    storefrontUrl,
-                  })}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-8 px-3 rounded-lg border border-zinc-200/80 bg-white text-xs font-semibold text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5 whitespace-nowrap self-start shrink-0 transition-colors"
+              return (
+                <div
+                  key={entry.id}
+                  data-testid={`feedback-row-${entry.orderId || entry.id}`}
+                  className="px-5 py-4 space-y-3"
                 >
-                  <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
-                  Follow Up
-                </a>
-              </div>
-            ))}
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-zinc-900">
+                          {entry.customerName}
+                        </span>
+                        {entry.orderId && (
+                          <span className="font-mono text-[11px] text-zinc-500">
+                            {entry.orderId}
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold tabular-nums ${
+                            isPrivate
+                              ? 'bg-amber-50 border-amber-200/80 text-amber-900'
+                              : 'bg-emerald-50 border-emerald-200/80 text-emerald-900'
+                          }`}
+                        >
+                          <Star
+                            className={`w-3 h-3 ${
+                              isPrivate
+                                ? 'fill-amber-500 text-amber-500'
+                                : 'fill-emerald-500 text-emerald-500'
+                            }`}
+                          />
+                          {entry.rating}/5
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border ${
+                            isPrivate
+                              ? 'bg-rose-50 border-rose-200/80 text-rose-800'
+                              : 'bg-emerald-50 border-emerald-200/80 text-emerald-800'
+                          }`}
+                        >
+                          {isPrivate ? 'Private Manager Alert' : 'Google Review'}
+                        </span>
+                        {isPrivate && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                              status === 'resolved'
+                                ? 'bg-zinc-100 border-zinc-200 text-zinc-700'
+                                : status === 'acknowledged'
+                                  ? 'bg-sky-50 border-sky-200 text-sky-800'
+                                  : 'bg-amber-50 border-amber-200 text-amber-800'
+                            }`}
+                          >
+                            {status === 'resolved' ? (
+                              <CheckCircle2 className="w-3 h-3" />
+                            ) : (
+                              <Clock className="w-3 h-3" />
+                            )}
+                            {status}
+                          </span>
+                        )}
+                        {!isPrivate && entry.googleClickTracked && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-semibold">
+                            <ExternalLink className="w-2.5 h-2.5" />
+                            Google Clicked
+                          </span>
+                        )}
+                      </div>
+
+                      {Array.isArray(entry.tags) && entry.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {entry.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-700 text-[10px] font-medium"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <p className="text-xs text-zinc-700 leading-relaxed">
+                        {entry.comment || 'No written comment provided.'}
+                      </p>
+
+                      <div className="text-[11px] text-zinc-400 tabular-nums">
+                        {formatOrderDate(entry.createdAt)} {formatOrderTime(entry.createdAt)}
+                        {entry.customerPhone && (
+                          <>
+                            {' '}
+                            · <span className="font-mono">{entry.customerPhone}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {isPrivate && feedbackShieldEnabled && (
+                        <>
+                          {status === 'open' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleFeedbackUpdate(entry, {
+                                  resolutionStatus: 'acknowledged',
+                                })
+                              }
+                              className="h-8 px-2.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 text-[11px] font-semibold hover:bg-sky-100 disabled:opacity-50"
+                            >
+                              Acknowledge
+                            </button>
+                          )}
+                          {status !== 'resolved' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleFeedbackUpdate(entry, {
+                                  resolutionStatus: 'resolved',
+                                  managerNote: noteDraft,
+                                })
+                              }
+                              className="h-8 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold disabled:opacity-50"
+                            >
+                              Resolve
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {isPrivate && apologyUrl ? (
+                        <a
+                          href={apologyUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-8 px-3 rounded-lg border border-emerald-200/80 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                          Apologize on WhatsApp
+                        </a>
+                      ) : (
+                        entry.customerPhone && (
+                          <a
+                            href={buildWhatsAppOfferUrl({
+                              customerPhone: entry.customerPhone,
+                              customerName: entry.customerName,
+                              restaurantName: restaurant.name,
+                              coupon: selectedCoupon,
+                              storefrontUrl,
+                            })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="h-8 px-3 rounded-lg border border-zinc-200/80 bg-white text-xs font-semibold text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                            Follow Up
+                          </a>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Manager Resolution Note for Private Feedback */}
+                  {isPrivate && (
+                    <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                      <input
+                        type="text"
+                        maxLength={400}
+                        disabled={!feedbackShieldEnabled || isBusy}
+                        value={noteDraft}
+                        onChange={(e) =>
+                          setNoteDrafts((prev) => ({
+                            ...prev,
+                            [entry.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Add internal manager note (e.g., issued ₹75 credit, spoke to kitchen)..."
+                        className="flex-1 h-8 px-3 rounded-lg border border-zinc-200/80 bg-zinc-50/70 text-[11px] text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900/10 disabled:opacity-60"
+                      />
+                      {feedbackShieldEnabled && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void handleFeedbackUpdate(entry, {
+                              managerNote: noteDraft,
+                            })
+                          }
+                          className="h-8 px-3 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-[11px] font-semibold text-zinc-800 shrink-0 disabled:opacity-50"
+                        >
+                          Save Note
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

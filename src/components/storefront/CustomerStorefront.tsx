@@ -176,6 +176,7 @@ interface CustomerStorefrontProps {
   customerQuickReorderEnabled?: boolean;
   loyaltyWalletEnabled?: boolean;
   couponsAutoDiscountsEnabled?: boolean;
+  feedbackShieldEnabled?: boolean;
 }
 
 const TABLE_TAB_STORAGE_KEY = 'thalidesk_table_tab_v1';
@@ -235,6 +236,7 @@ export function CustomerStorefront({
   customerQuickReorderEnabled = true,
   loyaltyWalletEnabled = true,
   couponsAutoDiscountsEnabled = true,
+  feedbackShieldEnabled = true,
   initialTableToken,
   hasLegacyTableParam = false,
   hasTopSwitcher = true,
@@ -2404,6 +2406,7 @@ export function CustomerStorefront({
         takeawayEnabled={takeawayEnabled}
         dineInEnabled={dineInEnabled}
         orderLiveTrackingEnabled={orderLiveTrackingEnabled}
+        feedbackShieldEnabled={feedbackShieldEnabled}
         paymentsSplitEnabled={paymentsSplitEnabled}
         customerQuickReorderEnabled={customerQuickReorderEnabled}
         loyaltyWalletEnabled={loyaltyWalletEnabled}

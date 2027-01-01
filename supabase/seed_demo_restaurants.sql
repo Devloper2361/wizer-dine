@@ -3007,4 +3007,23 @@ INSERT INTO public.customer_referrals (
   ('ref_nb_1', 'rest_nizams_biryani', 'NIZAM-0001', '9876500001', '9876509301', null, 50.00, 50.00, now() - interval '1 day')
 ON CONFLICT (restaurant_id, referee_phone) DO NOTHING;
 
+-- Module #17: Private Feedback Shield settings & enriched feedback seed metadata
+UPDATE public.restaurants
+SET feedback_positive_threshold = 4,
+    feedback_shield_enabled = true
+WHERE id IN ('rest_spice_route', 'rest_brew_crumb', 'rest_nizams_biryani');
+
+UPDATE public.customer_feedback SET tags = ARRAY['Delicious Food', 'Hot & Fresh', 'Fast Delivery'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = true WHERE id = 'fb_sr_1';
+UPDATE public.customer_feedback SET tags = ARRAY['Packaging Issue'], routing_action = 'private_manager', resolution_status = 'open', manager_note = '', google_click_tracked = false WHERE id = 'fb_sr_2';
+UPDATE public.customer_feedback SET tags = ARRAY['Delicious Food', 'Easy Ordering'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = false WHERE id = 'fb_sr_3';
+UPDATE public.customer_feedback SET tags = ARRAY['Easy Ordering', 'Good Value'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = true WHERE id = 'fb_sr_4';
+UPDATE public.customer_feedback SET tags = ARRAY['Delicious Food', 'Great Packaging'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = true WHERE id = 'fb_bc_1';
+UPDATE public.customer_feedback SET tags = ARRAY['Delicious Food', 'Easy Ordering'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = false WHERE id = 'fb_bc_2';
+UPDATE public.customer_feedback SET tags = ARRAY['Packaging Issue', 'Missing Item'], routing_action = 'private_manager', resolution_status = 'acknowledged', manager_note = 'Noted with pickup counter team to double-check condiment sachets.', google_click_tracked = false WHERE id = 'fb_bc_3';
+UPDATE public.customer_feedback SET tags = ARRAY['Delicious Food', 'Good Value'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = true WHERE id = 'fb_bc_4';
+UPDATE public.customer_feedback SET tags = ARRAY['Delicious Food', 'Hot & Fresh'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = true WHERE id = 'fb_nb_1';
+UPDATE public.customer_feedback SET tags = ARRAY['Friendly Staff', 'Fast Delivery'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = false WHERE id = 'fb_nb_2';
+UPDATE public.customer_feedback SET tags = ARRAY['Missing Item'], routing_action = 'private_manager', resolution_status = 'resolved', manager_note = 'Sent apology on WhatsApp and issued ₹75 complimentary credit.', google_click_tracked = false WHERE id = 'fb_nb_3';
+UPDATE public.customer_feedback SET tags = ARRAY['Easy Ordering', 'Delicious Food'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = true WHERE id = 'fb_nb_4';
+
 COMMIT;

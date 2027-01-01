@@ -2724,3 +2724,230 @@ $$;
 
 revoke all on function public.increment_coupon_usage_safe(text, text) from public;
 grant execute on function public.increment_coupon_usage_safe(text, text) to anon, authenticated;
+
+-- -----------------------------------------------------------------------------
+-- MODULE #17: Private Feedback Shield & Google Review Redirect (`feedback_shield`)
+-- -----------------------------------------------------------------------------
+
+alter table public.restaurants
+  add column if not exists google_review_url text not null default '';
+alter table public.restaurants
+  add column if not exists feedback_positive_threshold integer not null default 4;
+alter table public.restaurants
+  add column if not exists feedback_shield_enabled boolean not null default true;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'restaurants_feedback_threshold_check'
+      and conrelid = 'public.restaurants'::regclass
+  ) then
+    alter table public.restaurants
+      add constraint restaurants_feedback_threshold_check
+      check (feedback_positive_threshold in (4, 5));
+  end if;
+end $$;
+
+alter table public.customer_feedback
+  add column if not exists tags text[] not null default '{}';
+alter table public.customer_feedback
+  add column if not exists routing_action text not null default 'private_manager';
+alter table public.customer_feedback
+  add column if not exists resolution_status text not null default 'open';
+alter table public.customer_feedback
+  add column if not exists manager_note text not null default '';
+alter table public.customer_feedback
+  add column if not exists google_click_tracked boolean not null default false;
+alter table public.customer_feedback
+  add column if not exists resolved_at timestamptz;
+alter table public.customer_feedback
+  add column if not exists resolved_by text;
+alter table public.customer_feedback
+  add column if not exists updated_at timestamptz not null default now();
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'customer_feedback_routing_action_check'
+      and conrelid = 'public.customer_feedback'::regclass
+  ) then
+    alter table public.customer_feedback
+      add constraint customer_feedback_routing_action_check
+      check (routing_action in ('private_manager', 'google_review'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'customer_feedback_resolution_status_check'
+      and conrelid = 'public.customer_feedback'::regclass
+  ) then
+    alter table public.customer_feedback
+      add constraint customer_feedback_resolution_status_check
+      check (resolution_status in ('open', 'acknowledged', 'resolved'));
+  end if;
+end $$;
+
+create index if not exists idx_customer_feedback_restaurant_created
+  on public.customer_feedback (restaurant_id, created_at desc);
+
+create index if not exists idx_customer_feedback_restaurant_status_rating
+  on public.customer_feedback (restaurant_id, resolution_status, rating);
+
+-- Tighten RLS policies on public.customer_feedback (close direct anon SELECT/UPDATE/DELETE)
+alter table public.customer_feedback enable row level security;
+
+drop policy if exists "Owners and admins can view scoped feedback" on public.customer_feedback;
+create policy "Owners and admins can view scoped feedback"
+  on public.customer_feedback for select
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.restaurant_staff rs
+      where rs.user_id = auth.uid()
+        and rs.restaurant_id = customer_feedback.restaurant_id
+    )
+  );
+
+drop policy if exists "Owners and admins can update scoped feedback" on public.customer_feedback;
+create policy "Owners and admins can update scoped feedback"
+  on public.customer_feedback for update
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.restaurant_staff rs
+      where rs.user_id = auth.uid()
+        and rs.restaurant_id = customer_feedback.restaurant_id
+    )
+  )
+  with check (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.restaurant_staff rs
+      where rs.user_id = auth.uid()
+        and rs.restaurant_id = customer_feedback.restaurant_id
+    )
+  );
+
+drop policy if exists "Owners and admins can delete scoped feedback" on public.customer_feedback;
+create policy "Owners and admins can delete scoped feedback"
+  on public.customer_feedback for delete
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.restaurant_staff rs
+      where rs.user_id = auth.uid()
+        and rs.restaurant_id = customer_feedback.restaurant_id
+    )
+  );
+
+-- Public RPC to submit feedback safely with server-derived routing_action
+create or replace function public.submit_public_feedback(
+  p_id text,
+  p_restaurant_id text,
+  p_order_id text,
+  p_customer_name text,
+  p_customer_phone text,
+  p_rating integer,
+  p_comment text,
+  p_tags text[] default '{}'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_rest record;
+  v_threshold integer;
+  v_rating integer;
+  v_routing text;
+  v_status text;
+  v_now timestamptz := now();
+begin
+  select id, is_active, billing_status, google_review_url, feedback_positive_threshold
+  into v_rest
+  from public.restaurants
+  where id = p_restaurant_id;
+
+  if not found or not v_rest.is_active then
+    return jsonb_build_object('ok', false, 'code', 'RESTAURANT_NOT_FOUND');
+  end if;
+
+  if v_rest.billing_status = 'suspended' then
+    return jsonb_build_object('ok', false, 'code', 'TENANT_BILLING_SUSPENDED');
+  end if;
+
+  v_threshold := case when v_rest.feedback_positive_threshold = 5 then 5 else 4 end;
+  v_rating := greatest(1, least(5, p_rating));
+  v_routing := case when v_rating >= v_threshold then 'google_review' else 'private_manager' end;
+  v_status := case when v_routing = 'google_review' then 'resolved' else 'open' end;
+
+  insert into public.customer_feedback (
+    id, restaurant_id, order_id, customer_name, customer_phone,
+    rating, comment, tags, routing_action, resolution_status,
+    manager_note, google_click_tracked, resolved_at, updated_at, created_at
+  ) values (
+    p_id, p_restaurant_id, coalesce(p_order_id, ''),
+    left(coalesce(p_customer_name, 'Guest'), 80),
+    left(coalesce(p_customer_phone, ''), 20),
+    v_rating,
+    left(coalesce(p_comment, ''), 500),
+    coalesce(p_tags, '{}'),
+    v_routing,
+    v_status,
+    '',
+    false,
+    case when v_routing = 'google_review' then v_now else null end,
+    v_now,
+    v_now
+  );
+
+  return jsonb_build_object(
+    'ok', true,
+    'feedbackId', p_id,
+    'rating', v_rating,
+    'routingAction', v_routing,
+    'googleReviewUrl', case when v_routing = 'google_review' then nullif(v_rest.google_review_url, '') else null end
+  );
+end;
+$$;
+
+revoke all on function public.submit_public_feedback(text, text, text, text, text, integer, text, text[]) from public;
+grant execute on function public.submit_public_feedback(text, text, text, text, text, integer, text, text[]) to anon, authenticated;
+
+-- Public RPC to record a verified Google Review redirect click
+create or replace function public.track_public_feedback_google_click(
+  p_feedback_id text,
+  p_restaurant_id text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_updated_id text;
+begin
+  update public.customer_feedback
+  set google_click_tracked = true,
+      updated_at = now()
+  where id = p_feedback_id
+    and restaurant_id = p_restaurant_id
+    and routing_action = 'google_review'
+  returning id into v_updated_id;
+
+  if v_updated_id is null then
+    return jsonb_build_object('ok', false, 'code', 'FEEDBACK_NOT_ELIGIBLE');
+  end if;
+
+  return jsonb_build_object('ok', true, 'tracked', true);
+end;
+$$;
+
+revoke all on function public.track_public_feedback_google_click(text, text) from public;
+grant execute on function public.track_public_feedback_google_click(text, text) to anon, authenticated;
+

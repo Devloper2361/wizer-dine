@@ -13,8 +13,6 @@ import {
   AlertCircle,
   Banknote,
   QrCode,
-  Star,
-  ExternalLink,
   Gift,
   Bike,
 } from 'lucide-react';
@@ -31,10 +29,11 @@ import {
   getTrackerPaymentLabel,
 } from '@/src/lib/billing';
 import { formatScheduledSlotLabel } from '@/src/lib/pickupSlots';
-import { formatCustomizationSummary, isSafeExternalUrl } from '@/src/lib/growth';
+import { formatCustomizationSummary } from '@/src/lib/growth';
 import type { PublicTrackingPayload } from '@/src/lib/orderTracking';
 import LiveRiderMap from '@/src/components/LiveRiderMap';
 import { FoodTypeBadge } from '@/src/components/shared/FoodIndicators';
+import { FeedbackShieldCard } from '@/src/components/storefront/FeedbackShieldCard';
 import { dataService } from '@/src/services/dataService';
 import type { Order, OrderStatus, Restaurant } from '@/src/types';
 
@@ -44,6 +43,7 @@ interface OrderTrackerViewProps {
   order: Order;
   restaurant: Restaurant;
   orderLiveTrackingEnabled?: boolean;
+  feedbackShieldEnabled?: boolean;
   onBackToMenu: () => void;
   onViewInOwnerPanel?: () => void;
   onSubmitOrderRating?: (params: {
@@ -99,9 +99,9 @@ export function OrderTrackerView({
   order: initialOrder,
   restaurant,
   orderLiveTrackingEnabled = true,
+  feedbackShieldEnabled = true,
   onBackToMenu,
   onViewInOwnerPanel,
-  onSubmitOrderRating,
 }: OrderTrackerViewProps) {
   const [polledState, setPolledState] = useState<{
     id: string;
@@ -190,14 +190,6 @@ export function OrderTrackerView({
     initialOrder.customerRating,
   ]);
 
-  const [selectedStars, setSelectedStars] = useState<number>(order.customerRating || 0);
-  const [hoverStars, setHoverStars] = useState<number>(0);
-  const [feedbackComment, setFeedbackComment] = useState('');
-  const [feedbackSubmitted, setFeedbackSubmitted] = useState<boolean>(
-    Boolean(order.customerRating && order.customerRating <= 3)
-  );
-  const [submittingFeedback, setSubmittingFeedback] = useState(false);
-
   const accent = restaurant.primaryColor;
   const accentFg = getContrastTextColor(accent);
   const isCancelled = order.status === 'cancelled';
@@ -210,7 +202,6 @@ export function OrderTrackerView({
   const isPendingUpi =
     order.paymentMethod === 'upi_qr' && order.paymentStatus === 'pending_verification';
   const isPaid = order.paymentStatus === 'paid';
-  const hasSafeReviewUrl = isSafeExternalUrl(restaurant.googleReviewUrl);
 
   const whatsappUrl = buildWhatsAppOrderUrl({
     restaurantPhone: restaurant.phone,
@@ -231,44 +222,6 @@ export function OrderTrackerView({
     paymentMethod: order.paymentMethod,
     upiRef: order.upiRef,
   });
-
-  const handleStarClick = async (rating: number) => {
-    setSelectedStars(rating);
-    setFeedbackSubmitted(false);
-    if (rating >= 4 && onSubmitOrderRating) {
-      try {
-        await onSubmitOrderRating({
-          orderId: order.id,
-          customerName: order.customerName,
-          customerPhone: order.customerPhone,
-          rating,
-          comment: '',
-        });
-      } catch {
-        // Keep selected star UI responsive even if remote write fails
-      }
-    }
-  };
-
-  const handleSendPrivateFeedback = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onSubmitOrderRating || selectedStars < 1 || selectedStars > 3 || submittingFeedback) {
-      return;
-    }
-    setSubmittingFeedback(true);
-    try {
-      await onSubmitOrderRating({
-        orderId: order.id,
-        customerName: order.customerName,
-        customerPhone: order.customerPhone,
-        rating: selectedStars,
-        comment: feedbackComment.trim(),
-      });
-      setFeedbackSubmitted(true);
-    } finally {
-      setSubmittingFeedback(false);
-    }
-  };
 
   return (
     <div
@@ -500,125 +453,28 @@ export function OrderTrackerView({
         </div>
       )}
 
-      {/* Smart Google Review Booster (Delivered Orders Only) */}
-      {order.status === 'delivered' && (
-        <div
-          data-testid="order-rating-widget"
-          className="rounded-2xl border border-stone-200/80 bg-white shadow-[0_2px_12px_rgba(0,0,0,0.04)] p-4 space-y-3"
-        >
-          <div className="text-center space-y-0.5">
-            <h4 className="text-sm font-bold text-zinc-900">How was your meal?</h4>
-            <p className="text-[11px] text-stone-500">
-              Rate your experience with {restaurant.name}
-            </p>
-          </div>
-
-          <div
-            className="flex items-center justify-center gap-2"
-            role="radiogroup"
-            aria-label="Rate your order from 1 to 5 stars"
-          >
-            {[1, 2, 3, 4, 5].map((star) => {
-              const active = star <= (hoverStars || selectedStars);
-              return (
-                <button
-                  key={star}
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedStars === star}
-                  aria-label={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
-                  data-testid={`rate-star-${star}`}
-                  onMouseEnter={() => setHoverStars(star)}
-                  onMouseLeave={() => setHoverStars(0)}
-                  onClick={() => void handleStarClick(star)}
-                  className="p-1.5 rounded-xl hover:bg-amber-50 transition-colors"
-                >
-                  <Star
-                    className={`w-7 h-7 transition-colors ${
-                      active
-                        ? 'fill-amber-400 text-amber-400'
-                        : 'text-stone-300'
-                    }`}
-                  />
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedStars >= 4 && (
-            <div
-              data-testid="google-review-prompt"
-              className="rounded-xl border border-emerald-200/80 bg-emerald-50 p-3.5 text-center space-y-2.5"
-            >
-              <p className="text-xs font-semibold text-emerald-900">
-                Thank you for the {selectedStars}-star rating!
-              </p>
-              <p className="text-[11px] text-emerald-800/90 leading-relaxed">
-                Your review helps local food lovers discover {restaurant.name}.
-              </p>
-              {hasSafeReviewUrl ? (
-                <a
-                  href={restaurant.googleReviewUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid="google-review-link"
-                  className="w-full h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  Share on Google Reviews
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              ) : (
-                <p className="text-[11px] text-emerald-800 font-medium">
-                  We appreciate your support!
-                </p>
-              )}
-            </div>
-          )}
-
-          {selectedStars >= 1 && selectedStars <= 3 && (
-            feedbackSubmitted ? (
-              <div
-                data-testid="private-feedback-sent"
-                className="rounded-xl border border-stone-200/80 bg-stone-50 p-3.5 text-center space-y-1"
-              >
-                <p className="text-xs font-semibold text-zinc-900">
-                  Feedback sent directly to the owner
-                </p>
-                <p className="text-[11px] text-stone-500">
-                  Thank you for telling us — we will use this to improve right away.
-                </p>
-              </div>
-            ) : (
-              <form
-                onSubmit={(e) => void handleSendPrivateFeedback(e)}
-                className="space-y-2.5 pt-1"
-                data-testid="private-feedback-form"
-              >
-                <p className="text-[11px] font-medium text-stone-600 text-center">
-                  Sorry it wasn&apos;t perfect. Share what went wrong privately with our manager:
-                </p>
-                <textarea
-                  rows={2}
-                  maxLength={300}
-                  value={feedbackComment}
-                  onChange={(e) => setFeedbackComment(e.target.value)}
-                  placeholder="Tell us how we can make your next order better..."
-                  data-testid="private-feedback-input"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-200/80 bg-stone-50/70 text-xs text-zinc-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900/10 resize-none"
-                />
-                <button
-                  type="submit"
-                  disabled={submittingFeedback}
-                  data-testid="submit-private-feedback-button"
-                  className="w-full h-9 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors disabled:opacity-50"
-                >
-                  {submittingFeedback ? 'Sending...' : 'Send Private Feedback'}
-                </button>
-              </form>
-            )
-          )}
-        </div>
-      )}
+      {/* Smart Private Feedback Shield & Google Review Booster (Delivered Orders Only) */}
+      {order.status === 'delivered' &&
+        feedbackShieldEnabled &&
+        restaurant.feedbackShieldEnabled !== false && (
+          <FeedbackShieldCard
+            restaurant={restaurant}
+            orderId={order.id}
+            orderToken={order.publicBillToken}
+            defaultCustomerName={order.customerName}
+            defaultCustomerPhone={order.customerPhone}
+            initialRating={order.customerRating || 0}
+            feedbackShieldEnabled={feedbackShieldEnabled}
+            onSubmitted={(res) => {
+              setPolledState((prev) => ({
+                id: order.id,
+                status: prev?.status ?? order.status,
+                paymentStatus: prev?.paymentStatus ?? order.paymentStatus,
+                customerRating: res.rating,
+              }));
+            }}
+          />
+        )}
 
       {/* Itemized Bill in ₹ */}
       <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">

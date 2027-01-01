@@ -23,6 +23,14 @@ import {
   normalizeTrackingEvents,
   parseOptionalCoord,
 } from '@/src/lib/orderTracking';
+import {
+  getSafeGoogleReviewUrl,
+  normalizeFeedbackResolutionStatus,
+  normalizeFeedbackRoutingAction,
+  normalizeFeedbackThreshold,
+  sanitizeFeedbackTags,
+  sanitizeManagerNote,
+} from '@/src/lib/feedbackShield';
 import type {
   BillingStatus,
   Category,
@@ -92,6 +100,8 @@ export interface RestaurantRow {
   referral_referee_credit?: number | string | null;
   referral_min_order?: number | string | null;
   google_review_url?: string | null;
+  feedback_positive_threshold?: number | null;
+  feedback_shield_enabled?: boolean | null;
   opening_time?: string | null;
   closing_time?: string | null;
   override_hours?: boolean | null;
@@ -240,6 +250,14 @@ export interface CustomerFeedbackRow {
   customer_phone: string;
   rating: number;
   comment: string;
+  tags?: string[] | null;
+  routing_action?: string | null;
+  resolution_status?: string | null;
+  manager_note?: string | null;
+  google_click_tracked?: boolean | null;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  updated_at?: string | null;
   created_at: string;
 }
 
@@ -329,6 +347,10 @@ export function mapRestaurantFromRow(row: RestaurantRow): Restaurant {
         ? Number(row.referral_min_order)
         : 249,
     googleReviewUrl: row.google_review_url ?? '',
+    feedbackPositiveThreshold: normalizeFeedbackThreshold(
+      row.feedback_positive_threshold
+    ),
+    feedbackShieldEnabled: row.feedback_shield_enabled !== false,
     openingTime: row.opening_time ?? '11:00',
     closingTime: row.closing_time ?? '23:00',
     overrideHours: Boolean(row.override_hours ?? false),
@@ -457,7 +479,17 @@ export function mapRestaurantPatchToRow(
     row.referral_referee_credit = patch.referralRefereeCredit;
   }
   if (patch.referralMinOrder !== undefined) row.referral_min_order = patch.referralMinOrder;
-  if (patch.googleReviewUrl !== undefined) row.google_review_url = patch.googleReviewUrl;
+  if (patch.googleReviewUrl !== undefined) {
+    row.google_review_url = getSafeGoogleReviewUrl(patch.googleReviewUrl);
+  }
+  if (patch.feedbackPositiveThreshold !== undefined) {
+    row.feedback_positive_threshold = normalizeFeedbackThreshold(
+      patch.feedbackPositiveThreshold
+    );
+  }
+  if (patch.feedbackShieldEnabled !== undefined) {
+    row.feedback_shield_enabled = Boolean(patch.feedbackShieldEnabled);
+  }
   if (patch.openingTime !== undefined) row.opening_time = patch.openingTime;
   if (patch.closingTime !== undefined) row.closing_time = patch.closingTime;
   if (patch.overrideHours !== undefined) row.override_hours = patch.overrideHours;
@@ -867,15 +899,57 @@ export function mapCouponPatchToRow(patch: Partial<Coupon>): Record<string, unkn
 }
 
 export function mapCustomerFeedbackFromRow(row: CustomerFeedbackRow): CustomerFeedback {
+  const rating = Number(row.rating ?? 0);
+  const routingAction = normalizeFeedbackRoutingAction(row.routing_action, rating, 4);
+  const resolutionStatus =
+    routingAction === 'google_review'
+      ? 'resolved'
+      : normalizeFeedbackResolutionStatus(row.resolution_status);
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
     orderId: row.order_id,
     customerName: row.customer_name,
     customerPhone: row.customer_phone,
-    rating: Number(row.rating ?? 0),
+    rating,
     comment: row.comment ?? '',
+    tags: sanitizeFeedbackTags(row.tags, routingAction),
+    routingAction,
+    resolutionStatus,
+    managerNote: sanitizeManagerNote(row.manager_note),
+    googleClickTracked: Boolean(row.google_click_tracked),
+    resolvedAt: row.resolved_at ?? null,
+    resolvedBy: row.resolved_by ?? null,
+    updatedAt: row.updated_at ?? row.created_at,
     createdAt: row.created_at,
+  };
+}
+
+export function mapCustomerFeedbackToInsertRow(
+  fb: CustomerFeedback
+): Record<string, unknown> {
+  const rating = Math.max(1, Math.min(5, Math.round(Number(fb.rating) || 0)));
+  const routingAction = normalizeFeedbackRoutingAction(fb.routingAction, rating, 4);
+  return {
+    id: fb.id,
+    restaurant_id: fb.restaurantId,
+    order_id: fb.orderId,
+    customer_name: fb.customerName,
+    customer_phone: fb.customerPhone,
+    rating,
+    comment: fb.comment ?? '',
+    tags: sanitizeFeedbackTags(fb.tags, routingAction),
+    routing_action: routingAction,
+    resolution_status:
+      routingAction === 'google_review'
+        ? 'resolved'
+        : normalizeFeedbackResolutionStatus(fb.resolutionStatus),
+    manager_note: sanitizeManagerNote(fb.managerNote),
+    google_click_tracked: Boolean(fb.googleClickTracked),
+    resolved_at: fb.resolvedAt ?? null,
+    resolved_by: fb.resolvedBy ?? null,
+    updated_at: fb.updatedAt ?? fb.createdAt,
+    created_at: fb.createdAt,
   };
 }
 

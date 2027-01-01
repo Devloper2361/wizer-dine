@@ -283,6 +283,27 @@ export interface NextAutoDiscountHint {
   potentialDiscountLabel: string;
 }
 
+export type FeedbackRoutingAction = 'private_manager' | 'google_review';
+export type FeedbackResolutionStatus = 'open' | 'acknowledged' | 'resolved';
+export type FeedbackPositiveThreshold = 4 | 5;
+
+export interface FeedbackMetrics {
+  totalCount: number;
+  averageRating: number;
+  privateCount: number;
+  openPrivateCount: number;
+  resolvedPrivateCount: number;
+  positiveCount: number;
+  googleClicksCount: number;
+  resolutionRatePercent: number;
+}
+
+export interface FeedbackShieldSettings {
+  googleReviewUrl: string;
+  feedbackPositiveThreshold: FeedbackPositiveThreshold;
+  feedbackShieldEnabled: boolean;
+}
+
 export interface CustomerFeedback {
   id: string;
   restaurantId: string;
@@ -291,6 +312,14 @@ export interface CustomerFeedback {
   customerPhone: string;
   rating: number;
   comment: string;
+  tags?: string[];
+  routingAction?: FeedbackRoutingAction;
+  resolutionStatus?: FeedbackResolutionStatus;
+  managerNote?: string;
+  googleClickTracked?: boolean;
+  resolvedAt?: string | null;
+  resolvedBy?: string | null;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -336,6 +365,8 @@ export interface Restaurant {
   referralRefereeCredit?: number;
   referralMinOrder?: number;
   googleReviewUrl?: string;
+  feedbackPositiveThreshold?: FeedbackPositiveThreshold;
+  feedbackShieldEnabled?: boolean;
   openingTime?: string;
   closingTime?: string;
   overrideHours?: boolean;
@@ -658,6 +689,8 @@ export interface CreateRestaurantInput {
   referralRefereeCredit?: number;
   referralMinOrder?: number;
   googleReviewUrl?: string;
+  feedbackPositiveThreshold?: FeedbackPositiveThreshold;
+  feedbackShieldEnabled?: boolean;
   openingTime?: string;
   closingTime?: string;
   overrideHours?: boolean;

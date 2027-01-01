@@ -120,6 +120,7 @@ interface CheckoutDrawerProps {
   takeawayEnabled?: boolean;
   dineInEnabled?: boolean;
   orderLiveTrackingEnabled?: boolean;
+  feedbackShieldEnabled?: boolean;
   paymentsSplitEnabled?: boolean;
   customerQuickReorderEnabled?: boolean;
   loyaltyWalletEnabled?: boolean;
@@ -200,6 +201,7 @@ export function CheckoutDrawer({
   takeawayEnabled = true,
   dineInEnabled = true,
   orderLiveTrackingEnabled = true,
+  feedbackShieldEnabled = true,
   paymentsSplitEnabled = true,
   customerQuickReorderEnabled = true,
   loyaltyWalletEnabled = true,
@@ -988,6 +990,7 @@ export function CheckoutDrawer({
                 order={activeTrackedOrder}
                 restaurant={restaurant}
                 orderLiveTrackingEnabled={orderLiveTrackingEnabled}
+                feedbackShieldEnabled={feedbackShieldEnabled}
                 onBackToMenu={handleClose}
                 onSubmitOrderRating={onSubmitOrderRating}
                 onViewInOwnerPanel={

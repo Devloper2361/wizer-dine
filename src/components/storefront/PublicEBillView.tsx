@@ -47,6 +47,7 @@ import {
 } from '@/src/lib/paymentSplits';
 import type { OrderSplitSummary, PublicOrderSplit } from '@/src/types';
 import LiveRiderMap from '@/src/components/LiveRiderMap';
+import { FeedbackShieldCard } from '@/src/components/storefront/FeedbackShieldCard';
 import { dataService, type PublicInvoicePayload } from '@/src/services/dataService';
 import { FoodTypeBadge, RestaurantMonogram } from '@/src/components/shared/FoodIndicators';
 
@@ -71,6 +72,7 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
   const [payShareMethod, setPayShareMethod] = useState<'upi_qr' | 'card'>('upi_qr');
   const [payShareRef, setPayShareRef] = useState('');
   const [payShareBusy, setPayShareBusy] = useState(false);
+  const [feedbackShieldFeatureEnabled, setFeedbackShieldFeatureEnabled] = useState<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -166,6 +168,37 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
       window.clearTimeout(timer);
     };
   }, [invoiceOrderId, invoiceBillToken]);
+
+  const invoiceRestaurantId = invoice?.restaurant.id ?? '';
+  useEffect(() => {
+    if (!invoiceRestaurantId) return;
+    let cancelled = false;
+    fetch(`/api/tenants/${encodeURIComponent(invoiceRestaurantId)}/features`, {
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          json: {
+            resolved?: Array<{ key?: string; effective?: boolean }>;
+            features?: Record<string, { effective?: boolean }>;
+          } | null
+        ) => {
+          if (cancelled || !json) return;
+          const fromList = Array.isArray(json.resolved)
+            ? json.resolved.find((f) => f.key === 'feedback_shield')?.effective
+            : undefined;
+          const fromMap = json.features?.feedback_shield?.effective;
+          setFeedbackShieldFeatureEnabled(Boolean(fromList ?? fromMap ?? false));
+        }
+      )
+      .catch(() => {
+        if (!cancelled) setFeedbackShieldFeatureEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceRestaurantId]);
 
   useEffect(() => {
     const cleanup = () => {
@@ -1157,6 +1190,22 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
           );
         })()}
 
+        {/* Private Feedback Shield & Google Review Booster (hidden on print) */}
+        {feedbackShieldFeatureEnabled &&
+          restaurant.feedbackShieldEnabled !== false && (
+            <div className="print-hide px-6 pb-4">
+              <FeedbackShieldCard
+                restaurant={restaurant}
+                orderId={order.id}
+                orderToken={order.publicBillToken}
+                defaultCustomerName={order.customerName}
+                defaultCustomerPhone=""
+                initialRating={order.customerRating || 0}
+                feedbackShieldEnabled={feedbackShieldFeatureEnabled}
+              />
+            </div>
+          )}
+
         {/* Action Buttons (hidden on print) */}
         <div className="print-hide px-6 py-5 flex flex-col sm:flex-row gap-2.5">
           <button
@@ -1169,19 +1218,21 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
             Download / Save PDF
           </button>
 
-          {safeGoogleReviewUrl && (
-            <a
-              href={safeGoogleReviewUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="ebill-google-review"
-              className="w-full sm:flex-1 shrink-0 h-11 px-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs font-bold hover:bg-amber-100 inline-flex items-center justify-center gap-2 transition-colors"
-            >
-              <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
-              Rate Us on Google
-              <ExternalLink className="w-3.5 h-3.5 opacity-70" />
-            </a>
-          )}
+          {(!feedbackShieldFeatureEnabled ||
+            restaurant.feedbackShieldEnabled === false) &&
+            safeGoogleReviewUrl && (
+              <a
+                href={safeGoogleReviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="ebill-google-review"
+                className="w-full sm:flex-1 shrink-0 h-11 px-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs font-bold hover:bg-amber-100 inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
+                Rate Us on Google
+                <ExternalLink className="w-3.5 h-3.5 opacity-70" />
+              </a>
+            )}
         </div>
 
         {/* Brand Footer */}

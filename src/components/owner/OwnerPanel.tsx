@@ -134,6 +134,7 @@ interface OwnerPanelProps {
   loyaltyTransactions?: LoyaltyTransaction[];
   customerReferrals?: CustomerReferral[];
   couponsAutoDiscountsEnabled?: boolean;
+  feedbackShieldEnabled?: boolean;
   onPayOrderSplit?: (
     order: Order,
     splitId: string,
@@ -164,6 +165,7 @@ export function OwnerPanel({
   loyaltyTransactions = [],
   customerReferrals = [],
   couponsAutoDiscountsEnabled = true,
+  feedbackShieldEnabled = true,
   onPayOrderSplit,
   soundEnabled = true,
   onToggleSound,
@@ -708,6 +710,8 @@ export function OwnerPanel({
                 feedback={feedback}
                 customerQuickReorderEnabled={customerQuickReorderEnabled}
                 customerFavorites={customerFavorites}
+                feedbackShieldEnabled={feedbackShieldEnabled}
+                onUpdateRestaurant={onUpdateRestaurant}
               />
             )}
 

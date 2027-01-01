@@ -116,6 +116,7 @@ export type FeatureKey =
   | 'coupons_auto_discounts'
   | 'promo_google_review_gate'
   | 'promo_private_feedback'
+  | 'feedback_shield'
   | 'promo_whatsapp_broadcast'
   // AI (7)
   | 'ai_upsell_engine'
@@ -648,6 +649,14 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
     module: 'marketing',
     label: 'Private Feedback Capture',
     description: 'Collect 1–3 star operational feedback privately inside the Owner Panel.',
+    defaultPlans: GROWTH_UP,
+  },
+  {
+    key: 'feedback_shield',
+    module: 'marketing',
+    label: 'Private Feedback Shield & Review Booster',
+    description:
+      'Smart 1–3★ private manager inbox with resolution workflow, WhatsApp recovery, and 4–5★ Google Review redirect.',
     defaultPlans: GROWTH_UP,
   },
   {

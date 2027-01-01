@@ -27,9 +27,22 @@ import {
   selectBestDiscount,
 } from '@/src/lib/couponsEngine';
 import type {
+  FeedbackMetrics,
+  FeedbackResolutionStatus,
+  FeedbackRoutingAction,
+  FeedbackShieldSettings,
   NextAutoDiscountHint,
   PublicOfferSummary,
 } from '@/src/types';
+import {
+  classifyFeedbackRating,
+  getSafeGoogleReviewUrl,
+  normalizeFeedbackResolutionStatus,
+  normalizeFeedbackRoutingAction,
+  normalizeFeedbackThreshold,
+  sanitizeFeedbackTags,
+  sanitizeManagerNote,
+} from '@/src/lib/feedbackShield';
 import {
   applyFeatureOverridesPatch,
   findMissingParentDependencies,
@@ -278,6 +291,13 @@ function migratePlatformData(raw: PlatformData): PlatformData {
         typeof r.googleReviewUrl === 'string'
           ? r.googleReviewUrl
           : seedFallback?.googleReviewUrl ?? '',
+      feedbackPositiveThreshold: normalizeFeedbackThreshold(
+        r.feedbackPositiveThreshold ?? seedFallback?.feedbackPositiveThreshold
+      ),
+      feedbackShieldEnabled:
+        typeof r.feedbackShieldEnabled === 'boolean'
+          ? r.feedbackShieldEnabled
+          : seedFallback?.feedbackShieldEnabled !== false,
       openingTime:
         typeof r.openingTime === 'string' && r.openingTime.trim()
           ? r.openingTime
@@ -544,7 +564,29 @@ function migratePlatformData(raw: PlatformData): PlatformData {
     : seed.coupons ?? [];
 
   const customerFeedback: CustomerFeedback[] = Array.isArray(raw.customerFeedback)
-    ? raw.customerFeedback
+    ? raw.customerFeedback.map((fb) => {
+        const rating = Number(fb.rating ?? 0);
+        const routingAction = normalizeFeedbackRoutingAction(
+          fb.routingAction,
+          rating,
+          4
+        );
+        const resolutionStatus =
+          routingAction === 'google_review'
+            ? 'resolved'
+            : normalizeFeedbackResolutionStatus(fb.resolutionStatus);
+        return {
+          ...fb,
+          tags: sanitizeFeedbackTags(fb.tags, routingAction),
+          routingAction,
+          resolutionStatus,
+          managerNote: sanitizeManagerNote(fb.managerNote),
+          googleClickTracked: Boolean(fb.googleClickTracked),
+          resolvedAt: fb.resolvedAt ?? null,
+          resolvedBy: fb.resolvedBy ?? null,
+          updatedAt: fb.updatedAt ?? fb.createdAt,
+        };
+      })
     : seed.customerFeedback ?? [];
 
   const tables: RestaurantTable[] = Array.isArray(raw.tables)
@@ -703,7 +745,11 @@ function normalizeRestaurantInput(
     paymentModes: normalizePaymentModes(input.paymentModes),
     loyaltyPercent: Math.max(0, Math.min(50, roundCurrency(input.loyaltyPercent ?? 5))),
     loyaltyEnabled: input.loyaltyEnabled !== false,
-    googleReviewUrl: (input.googleReviewUrl ?? '').trim(),
+    googleReviewUrl: getSafeGoogleReviewUrl(input.googleReviewUrl),
+    feedbackPositiveThreshold: normalizeFeedbackThreshold(
+      input.feedbackPositiveThreshold
+    ),
+    feedbackShieldEnabled: input.feedbackShieldEnabled !== false,
     openingTime: (input.openingTime ?? '11:00').trim() || '11:00',
     closingTime: (input.closingTime ?? '23:00').trim() || '23:00',
     overrideHours: Boolean(input.overrideHours ?? false),
@@ -807,7 +853,15 @@ function sanitizeRestaurantPatch(
     out.loyaltyPercent = Math.max(0, Math.min(50, roundCurrency(patch.loyaltyPercent)));
   }
   if (patch.googleReviewUrl !== undefined) {
-    out.googleReviewUrl = patch.googleReviewUrl.trim();
+    out.googleReviewUrl = getSafeGoogleReviewUrl(patch.googleReviewUrl);
+  }
+  if (patch.feedbackPositiveThreshold !== undefined) {
+    out.feedbackPositiveThreshold = normalizeFeedbackThreshold(
+      patch.feedbackPositiveThreshold
+    );
+  }
+  if (patch.feedbackShieldEnabled !== undefined) {
+    out.feedbackShieldEnabled = Boolean(patch.feedbackShieldEnabled);
   }
   if (patch.openingTime !== undefined) out.openingTime = patch.openingTime.trim();
   if (patch.closingTime !== undefined) out.closingTime = patch.closingTime.trim();
@@ -1981,30 +2035,42 @@ export const dataService = {
       customerPhone: string;
       rating: number;
       comment: string;
+      tags?: string[];
     }
   ): PlatformData {
     const clampedRating = Math.max(1, Math.min(5, Math.round(params.rating)));
     const safeOrderId = sanitizeOrderId(params.orderId);
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const routingAction = classifyFeedbackRating(
+      clampedRating,
+      normalizeFeedbackThreshold(rest?.feedbackPositiveThreshold)
+    );
     const nextOrders = data.orders.map((o) =>
       o.id === safeOrderId && o.restaurantId === restaurantId
         ? { ...o, customerRating: clampedRating }
         : o
     );
 
-    const nextFeedback = [...(data.customerFeedback ?? [])];
-    if (clampedRating <= 3) {
-      const fb: CustomerFeedback = {
-        id: generateId('fb'),
-        restaurantId,
-        orderId: safeOrderId,
-        customerName: sanitizeCustomerName(params.customerName),
-        customerPhone: sanitizeIndianPhone(params.customerPhone),
-        rating: clampedRating,
-        comment: sanitizeFeedbackComment(params.comment),
-        createdAt: new Date().toISOString(),
-      };
-      nextFeedback.unshift(fb);
-    }
+    const now = new Date().toISOString();
+    const fb: CustomerFeedback = {
+      id: generateId('fb'),
+      restaurantId,
+      orderId: safeOrderId,
+      customerName: sanitizeCustomerName(params.customerName),
+      customerPhone: sanitizeIndianPhone(params.customerPhone),
+      rating: clampedRating,
+      comment: sanitizeFeedbackComment(params.comment),
+      tags: sanitizeFeedbackTags(params.tags, routingAction),
+      routingAction,
+      resolutionStatus: routingAction === 'google_review' ? 'resolved' : 'open',
+      managerNote: '',
+      googleClickTracked: false,
+      resolvedAt: routingAction === 'google_review' ? now : null,
+      resolvedBy: null,
+      updatedAt: now,
+      createdAt: now,
+    };
+    const nextFeedback = [fb, ...(data.customerFeedback ?? [])];
 
     const next: PlatformData = {
       ...data,
@@ -5023,6 +5089,179 @@ export const dataService = {
       const json = (await res.json().catch(() => null)) as { error?: string } | null;
       throw new Error(json?.error || 'Could not delete offer.');
     }
+  },
+
+  // ── Module #17: Private Feedback Shield API Helpers ──────────────────────
+
+  async submitFeedbackShield(params: {
+    restaurantId: string;
+    orderId?: string;
+    orderToken?: string;
+    customerName?: string;
+    customerPhone?: string;
+    rating: number;
+    comment?: string;
+    tags?: string[];
+  }): Promise<{
+    feedbackId: string;
+    rating: number;
+    routingAction: FeedbackRoutingAction;
+    googleReviewUrl: string | null;
+    thankYouMessage: string;
+    feedback?: CustomerFeedback;
+  }> {
+    const res = await fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const json = (await res.json().catch(() => null)) as {
+      feedbackId?: string;
+      rating?: number;
+      routingAction?: FeedbackRoutingAction;
+      googleReviewUrl?: string | null;
+      thankYouMessage?: string;
+      feedback?: CustomerFeedback;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.feedbackId || !json.routingAction) {
+      throw new Error(json?.error || 'Could not submit feedback right now.');
+    }
+    return {
+      feedbackId: json.feedbackId,
+      rating: json.rating ?? params.rating,
+      routingAction: json.routingAction,
+      googleReviewUrl: json.googleReviewUrl ?? null,
+      thankYouMessage: json.thankYouMessage ?? 'Thank you for your feedback!',
+      feedback: json.feedback,
+    };
+  },
+
+  async trackFeedbackGoogleClick(
+    feedbackId: string,
+    restaurantId: string
+  ): Promise<boolean> {
+    try {
+      const res = await fetch(
+        `/api/feedback/${encodeURIComponent(feedbackId)}/google-click`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ restaurantId }),
+        }
+      );
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
+  async fetchOwnerFeedback(
+    restaurantId: string,
+    filter: 'all' | 'open' | 'resolved' | 'private' | 'positive' = 'all'
+  ): Promise<
+    | {
+        ok: true;
+        feedback: CustomerFeedback[];
+        metrics: FeedbackMetrics;
+        settings: FeedbackShieldSettings;
+      }
+    | { ok: false; code?: string; error: string }
+  > {
+    try {
+      const client = getSupabaseClient();
+      const headers: Record<string, string> = {};
+      if (client) {
+        const { data: sessionData } = await client.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+      const res = await fetch(
+        `/api/owner/tenants/${encodeURIComponent(restaurantId)}/feedback?filter=${encodeURIComponent(filter)}`,
+        { headers, cache: 'no-store' }
+      );
+      const json = (await res.json().catch(() => null)) as {
+        feedback?: CustomerFeedback[];
+        metrics?: FeedbackMetrics;
+        settings?: FeedbackShieldSettings;
+        code?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !json?.feedback || !json.metrics || !json.settings) {
+        return {
+          ok: false,
+          code: json?.code,
+          error: json?.error || 'Could not load feedback inbox.',
+        };
+      }
+      return {
+        ok: true,
+        feedback: json.feedback,
+        metrics: json.metrics,
+        settings: json.settings,
+      };
+    } catch {
+      return { ok: false, error: 'Network error while loading feedback inbox.' };
+    }
+  },
+
+  async updateOwnerFeedbackItem(
+    restaurantId: string,
+    feedbackId: string,
+    patch: { resolutionStatus?: FeedbackResolutionStatus; managerNote?: string }
+  ): Promise<CustomerFeedback> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/feedback/${encodeURIComponent(feedbackId)}`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(patch),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      feedback?: CustomerFeedback;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.feedback) {
+      throw new Error(json?.error || 'Could not update feedback status.');
+    }
+    return json.feedback;
+  },
+
+  async updateOwnerFeedbackSettings(
+    restaurantId: string,
+    patch: Partial<FeedbackShieldSettings>
+  ): Promise<FeedbackShieldSettings> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/feedback-settings`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(patch),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      settings?: FeedbackShieldSettings;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.settings) {
+      throw new Error(json?.error || 'Could not save Feedback Shield settings.');
+    }
+    return json.settings;
   },
 };
 

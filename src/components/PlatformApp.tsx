@@ -630,6 +630,15 @@ export function PlatformApp({
     ).effective;
   }, [data, activeRestaurant]);
 
+  const activeFeedbackShieldEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'feedback_shield',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
   if (loadError) {
     return (
       <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center p-6">
@@ -1397,6 +1406,7 @@ export function PlatformApp({
                   loyaltyTransactions={scopedLoyaltyTransactions}
                   customerReferrals={scopedCustomerReferrals}
                   couponsAutoDiscountsEnabled={activeCouponsAutoDiscountsEnabled}
+                  feedbackShieldEnabled={activeFeedbackShieldEnabled}
                   soundEnabled={soundEnabled}
                   onToggleSound={() => setSoundEnabled((prev) => !prev)}
                   onUploadAsset={isCloud ? handleUploadAsset : undefined}
@@ -1458,6 +1468,7 @@ export function PlatformApp({
                 customerQuickReorderEnabled={activeQuickReorderEnabled}
                 loyaltyWalletEnabled={activeLoyaltyWalletEnabled}
                 couponsAutoDiscountsEnabled={activeCouponsAutoDiscountsEnabled}
+                feedbackShieldEnabled={activeFeedbackShieldEnabled}
                 initialTableToken={
                   initialSlug && activeRestaurant.slug === initialSlug
                     ? initialTableToken
