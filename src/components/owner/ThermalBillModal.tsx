@@ -16,6 +16,11 @@ import {
   isValidUpiId,
   normalizeReceiptPaperSize,
 } from '@/src/lib/billing';
+import { formatScheduledSlotLabel } from '@/src/lib/pickupSlots';
+import {
+  SPLIT_PAYMENT_METHOD_LABELS,
+  formatSplitSummaryBadge,
+} from '@/src/lib/paymentSplits';
 import { WhatsAppEBillButton } from '@/src/components/owner/WhatsAppEBillButton';
 import type { Order, ReceiptPaperSize, Restaurant } from '@/src/types';
 
@@ -71,8 +76,34 @@ function ThermalKotSlip({
             TABLE {order.tableNumber}
           </div>
         )}
+        {order.orderType === 'pickup' && order.isScheduled && order.scheduledFor && (
+          <div className="border border-black font-bold px-1.5 py-0.5 text-[10px] mt-0.5">
+            PRE-ORDER • {formatScheduledSlotLabel(order.scheduledFor).toUpperCase()}
+          </div>
+        )}
+        {order.orderType === 'pickup' && order.pickupCode && (
+          <div className="inline-block bg-black text-white font-bold px-1.5 py-0.5 text-[10.5px] mt-0.5 tabular-nums">
+            PICKUP CODE: {order.pickupCode}
+          </div>
+        )}
         <div className="pt-0.5">Guest: {order.customerName}</div>
         {order.customerPhone && <div className="tabular-nums">Ph: {order.customerPhone}</div>}
+        {order.orderType === 'delivery' &&
+          (order.deliveryAddress ||
+            order.deliveryLandmark ||
+            order.deliveryPincode ||
+            order.deliveryInstructions) && (
+            <div className="pt-0.5 text-[9.5px] leading-tight space-y-0.5">
+              {order.deliveryAddress && <div>Addr: {order.deliveryAddress}</div>}
+              {order.deliveryLandmark && <div>Landmark: {order.deliveryLandmark}</div>}
+              {order.deliveryPincode && <div className="tabular-nums">PIN: {order.deliveryPincode}</div>}
+              {order.deliveryInstructions && (
+                <div className="px-1 py-0.5 border border-black font-bold">
+                  DELIVERY NOTE: {order.deliveryInstructions}
+                </div>
+              )}
+            </div>
+          )}
       </div>
 
       <div className="py-2 border-b border-dashed border-black space-y-1.5">
@@ -110,7 +141,11 @@ function ThermalKotSlip({
 
       <div className="pt-1.5 text-center text-[9.5px] font-semibold uppercase">
         {order.paymentStatus === 'paid' ? 'PAID' : 'PAYMENT PENDING'} ·{' '}
-        {order.paymentMethod === 'upi_qr' ? 'UPI' : 'CASH'}
+        {order.paymentMethod === 'upi_qr'
+          ? 'UPI'
+          : order.paymentMethod === 'card'
+            ? 'CARD'
+            : 'CASH'}
       </div>
     </div>
   );
@@ -193,13 +228,34 @@ function ThermalBillSlip({
         {order.orderType === 'dine_in' && order.tableNumber && (
           <div className="font-bold">Table: {order.tableNumber}</div>
         )}
+        {order.orderType === 'pickup' && order.isScheduled && order.scheduledFor && (
+          <div className="font-bold border border-black px-1 py-0.5 text-[9.5px]">
+            PRE-ORDER • {formatScheduledSlotLabel(order.scheduledFor).toUpperCase()}
+          </div>
+        )}
+        {order.orderType === 'pickup' && order.pickupCode && (
+          <div className="font-bold tabular-nums">PICKUP CODE: {order.pickupCode}</div>
+        )}
         <div>Customer: {order.customerName || 'Walk-in Guest'}</div>
         {order.customerPhone && (
           <div className="tabular-nums">Phone: {order.customerPhone}</div>
         )}
-        {order.orderType === 'delivery' && order.deliveryAddress && (
-          <div className="text-[9.5px] leading-tight">Addr: {order.deliveryAddress}</div>
-        )}
+        {order.orderType === 'delivery' &&
+          (order.deliveryAddress ||
+            order.deliveryLandmark ||
+            order.deliveryPincode ||
+            order.deliveryInstructions) && (
+            <div className="text-[9.5px] leading-tight space-y-0.5">
+              {order.deliveryAddress && <div>Addr: {order.deliveryAddress}</div>}
+              {order.deliveryLandmark && <div>Landmark: {order.deliveryLandmark}</div>}
+              {order.deliveryPincode && (
+                <div className="tabular-nums">PIN: {order.deliveryPincode}</div>
+              )}
+              {order.deliveryInstructions && (
+                <div className="font-semibold">Note: {order.deliveryInstructions}</div>
+              )}
+            </div>
+          )}
       </div>
 
       {/* Itemized Table */}
@@ -303,6 +359,26 @@ function ThermalBillSlip({
           {PAYMENT_METHOD_LABELS[order.paymentMethod]}
           {order.upiRef ? ` · Ref: ${order.upiRef}` : ''}
         </div>
+        {order.paymentSplits && order.paymentSplits.length > 0 && (
+          <div
+            data-testid="thermal-bill-splits"
+            className="mt-1 pt-1 border-t border-dotted border-black/50 text-left text-[9px] space-y-0.5"
+          >
+            <div className="font-bold uppercase text-center">
+              {formatSplitSummaryBadge(order.paymentSplits)}
+            </div>
+            {order.paymentSplits.map((split) => (
+              <div key={split.id} className="flex justify-between gap-2 tabular-nums">
+                <span className="truncate">
+                  {split.label} ({SPLIT_PAYMENT_METHOD_LABELS[split.paymentMethod]})
+                </span>
+                <span className="font-semibold shrink-0">
+                  {formatINR(split.amount)} [{split.status.toUpperCase()}]
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {!isPaid && (
           <div

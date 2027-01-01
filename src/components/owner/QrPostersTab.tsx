@@ -14,6 +14,9 @@ import {
   Trash2,
   Power,
   KeyRound,
+  PauseCircle,
+  CreditCard,
+  Percent,
 } from 'lucide-react';
 import {
   buildTableOrderingUrl,
@@ -29,6 +32,7 @@ import type { Restaurant, RestaurantTable } from '@/src/types';
 interface QrPostersTabProps {
   restaurant: Restaurant;
   tables?: RestaurantTable[];
+  dineInEnabled?: boolean;
   onCreateTable?: (tableNumber: string) => Promise<void> | void;
   onRegenerateTableToken?: (tableId: string) => Promise<void> | void;
   onToggleTableActive?: (tableId: string, isActive: boolean) => Promise<void> | void;
@@ -52,6 +56,7 @@ function maskToken(token: string): string {
 export function QrPostersTab({
   restaurant,
   tables = [],
+  dineInEnabled = true,
   onCreateTable,
   onRegenerateTableToken,
   onToggleTableActive,
@@ -66,6 +71,11 @@ export function QrPostersTab({
   const [tableError, setTableError] = useState('');
   const [busyTableId, setBusyTableId] = useState<string | null>(null);
   const [creatingTable, setCreatingTable] = useState(false);
+  const [serviceChargeDraft, setServiceChargeDraft] = useState(() =>
+    String(Math.min(15, Math.max(0, Number(restaurant.dineInServiceChargePercent ?? 0))))
+  );
+  const [serviceChargeSaved, setServiceChargeSaved] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location?.origin) {
@@ -192,6 +202,104 @@ export function QrPostersTab({
     if (!onUpdateRestaurant) return;
     onUpdateRestaurant({ dineInPin: generateDineInPin() });
   };
+
+  const payAtTable = restaurant.dineInPayAtTable !== false;
+  const payAtCounter = restaurant.dineInPayAtCounter !== false;
+
+  const handleTogglePayAtTable = () => {
+    if (!onUpdateRestaurant) return;
+    const nextValue = !payAtTable;
+    if (!nextValue && !payAtCounter) {
+      setSettingsError('At least one dine-in payment option must stay enabled.');
+      return;
+    }
+    setSettingsError('');
+    onUpdateRestaurant({ dineInPayAtTable: nextValue });
+  };
+
+  const handleTogglePayAtCounter = () => {
+    if (!onUpdateRestaurant) return;
+    const nextValue = !payAtCounter;
+    if (!nextValue && !payAtTable) {
+      setSettingsError('At least one dine-in payment option must stay enabled.');
+      return;
+    }
+    setSettingsError('');
+    onUpdateRestaurant({ dineInPayAtCounter: nextValue });
+  };
+
+  const handleSaveServiceCharge = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateRestaurant) return;
+    const parsed = Number(serviceChargeDraft);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 15) {
+      setSettingsError('Service charge must be between 0% and 15%.');
+      return;
+    }
+    const clamped = Math.round(parsed * 100) / 100;
+    setSettingsError('');
+    setServiceChargeDraft(String(clamped));
+    onUpdateRestaurant({ dineInServiceChargePercent: clamped });
+    setServiceChargeSaved(true);
+    window.setTimeout(() => setServiceChargeSaved(false), 1800);
+  };
+
+  if (!dineInEnabled) {
+    return (
+      <div className="space-y-6">
+        <section
+          data-testid="qr-dinein-disabled-card"
+          className="bg-white border border-amber-200/90 shadow-sm rounded-2xl p-6 sm:p-8"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-start gap-4">
+            <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-700 shrink-0">
+              <PauseCircle className="w-5 h-5" />
+            </div>
+            <div className="space-y-2 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-zinc-900">
+                  QR Dine-In &amp; Pay-at-Table Paused · {restaurant.name}
+                </h2>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200/80 text-[10px] font-bold text-amber-800 uppercase tracking-wider">
+                  Soft-Disabled
+                </span>
+              </div>
+              <p className="text-xs text-zinc-600 leading-relaxed max-w-2xl">
+                QR Dine-In &amp; Pay-at-Table is turned OFF by Platform Admin. Your saved tables,
+                QR tokens, PIN settings, and historical dine-in orders are safely preserved.
+              </p>
+              <div className="pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl">
+                <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Saved Tables
+                  </p>
+                  <p className="text-lg font-bold text-zinc-900 tabular-nums mt-0.5">
+                    {sortedTables.length}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Daily PIN Guard
+                  </p>
+                  <p className="text-sm font-bold text-zinc-900 mt-1">
+                    {requirePin ? 'Preserved (ON)' : 'Preserved (OFF)'}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Counter POS
+                  </p>
+                  <p className="text-sm font-bold text-emerald-700 mt-1">
+                    Still Active
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -330,6 +438,138 @@ export function QrPostersTab({
             </div>
           </div>
         </div>
+      </section>
+
+      {/* Dine-In Pay-at-Table Settings (hidden in print) */}
+      <section
+        data-testid="dinein-pay-at-table-settings"
+        className="print-hide bg-white border border-zinc-200/80 shadow-sm rounded-2xl p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+              <CreditCard className="w-4 h-4 text-zinc-500" />
+              Dine-In Pay-at-Table Settings
+            </h3>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Choose how table QR guests pay and configure optional dine-in service charge (0%–15%, taxed with GST). Packaging and delivery fees are always ₹0 for dine-in.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          {/* Pay at Table (UPI QR) */}
+          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-zinc-900">Pay at Table (UPI QR)</p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                {payAtTable && !payAtCounter
+                  ? 'Locked ON — at least one mode is required.'
+                  : 'Let guests pay directly via UPI at checkout.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={payAtTable}
+              disabled={payAtTable && !payAtCounter}
+              data-testid="toggle-dinein-pay-at-table"
+              onClick={handleTogglePayAtTable}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                payAtTable ? 'bg-emerald-600' : 'bg-zinc-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  payAtTable ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Pay at Counter (Cash) */}
+          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-zinc-900">Pay at Counter / Cash</p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                {payAtCounter && !payAtTable
+                  ? 'Locked ON — at least one mode is required.'
+                  : 'Let guests settle the table tab at the counter.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={payAtCounter}
+              disabled={payAtCounter && !payAtTable}
+              data-testid="toggle-dinein-pay-at-counter"
+              onClick={handleTogglePayAtCounter}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                payAtCounter ? 'bg-emerald-600' : 'bg-zinc-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  payAtCounter ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Service Charge % */}
+          <form
+            onSubmit={handleSaveServiceCharge}
+            className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0 flex-1">
+              <label
+                htmlFor="dinein-service-charge-input"
+                className="text-xs font-semibold text-zinc-900 flex items-center gap-1"
+              >
+                <Percent className="w-3 h-3 text-zinc-500" />
+                Service Charge (%)
+              </label>
+              <p className="text-[11px] text-zinc-500 mt-0.5">0% to 15% (dine-in only)</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                id="dinein-service-charge-input"
+                type="number"
+                min={0}
+                max={15}
+                step={0.5}
+                value={serviceChargeDraft}
+                onChange={(e) => {
+                  setServiceChargeDraft(e.target.value);
+                  if (serviceChargeSaved) setServiceChargeSaved(false);
+                  if (settingsError) setSettingsError('');
+                }}
+                data-testid="dinein-service-charge-input"
+                className="w-20 h-9 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs font-mono font-semibold text-zinc-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+              />
+              <button
+                type="submit"
+                data-testid="save-dinein-service-charge-button"
+                className="h-9 px-3 rounded-lg bg-[#0F1115] text-white text-xs font-semibold hover:bg-zinc-800 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              >
+                {serviceChargeSaved ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    Saved
+                  </>
+                ) : (
+                  'Save'
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {settingsError && (
+          <p className="text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200/80 rounded-xl px-3 py-2">
+            {settingsError}
+          </p>
+        )}
       </section>
 
       {/* Manage Tables & Token Rotation (hidden in print) */}

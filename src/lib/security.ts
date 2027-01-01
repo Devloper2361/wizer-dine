@@ -11,6 +11,10 @@ import {
   normalizeCouponCode,
   validateAndCalculateCoupon,
 } from './growth';
+import {
+  generatePickupCode,
+  validateScheduledPickupSlot,
+} from './pickupSlots';
 import type {
   Coupon,
   MenuItem,
@@ -39,6 +43,11 @@ export const FIELD_LIMITS = {
   customerName: 80,
   customerPhone: 20,
   deliveryAddress: 300,
+  deliveryLandmark: 120,
+  deliveryPincode: 6,
+  deliveryInstructions: 200,
+  pickupInstructions: 240,
+  pickupCode: 16,
   tableNumber: 16,
   cookingNote: 180,
   upiRef: 40,
@@ -106,6 +115,85 @@ export function sanitizeTableNumber(input: unknown): string {
 
 export function sanitizeDeliveryAddress(input: unknown): string {
   return sanitizeText(input, FIELD_LIMITS.deliveryAddress, { allowNewlines: true });
+}
+
+export function sanitizeDeliveryLandmark(input: unknown): string {
+  return sanitizeText(input, FIELD_LIMITS.deliveryLandmark);
+}
+
+export function sanitizeDeliveryInstructions(input: unknown): string {
+  return sanitizeText(input, FIELD_LIMITS.deliveryInstructions);
+}
+
+export function sanitizeDeliveryPincode(input: unknown): string {
+  if (typeof input !== 'string' && typeof input !== 'number') return '';
+  return String(input).replace(/\D/g, '').slice(0, FIELD_LIMITS.deliveryPincode);
+}
+
+export function isValidIndianPincode(pincode: string | undefined | null): boolean {
+  return typeof pincode === 'string' && /^\d{6}$/.test(pincode.trim());
+}
+
+export function normalizeServiceablePincodes(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    const clean = sanitizeDeliveryPincode(raw);
+    if (isValidIndianPincode(clean) && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function parseServiceablePincodesInput(raw: string): {
+  pincodes: string[];
+  invalid: string[];
+} {
+  if (!raw || !raw.trim()) return { pincodes: [], invalid: [] };
+  const tokens = raw
+    .split(/[,\s;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const pincodes: string[] = [];
+  const invalid: string[] = [];
+  for (const token of tokens) {
+    if (/^\d{6}$/.test(token)) {
+      if (!seen.has(token)) {
+        seen.add(token);
+        pincodes.push(token);
+      }
+    } else {
+      invalid.push(token);
+    }
+  }
+  return { pincodes, invalid };
+}
+
+export function isPincodeServiceable(
+  serviceablePincodes: string[] | undefined | null,
+  pincode: string | undefined | null
+): { serviceable: boolean; reason?: 'required' | 'invalid' | 'out_of_zone' } {
+  const cleanAllowed = normalizeServiceablePincodes(serviceablePincodes);
+  const raw = typeof pincode === 'string' ? pincode.trim() : '';
+  const digits = sanitizeDeliveryPincode(raw);
+
+  if (raw && !isValidIndianPincode(digits)) {
+    return { serviceable: false, reason: 'invalid' };
+  }
+  if (cleanAllowed.length === 0) {
+    return { serviceable: true };
+  }
+  if (!isValidIndianPincode(digits)) {
+    return { serviceable: false, reason: 'required' };
+  }
+  if (!cleanAllowed.includes(digits)) {
+    return { serviceable: false, reason: 'out_of_zone' };
+  }
+  return { serviceable: true };
 }
 
 export function sanitizeOrderId(input: unknown): string {
@@ -458,7 +546,12 @@ export interface IncomingPublicOrderRequest {
   customerName: string;
   customerPhone: string;
   deliveryAddress?: string;
+  deliveryLandmark?: string;
+  deliveryPincode?: string;
+  deliveryInstructions?: string;
   orderType: OrderType;
+  isScheduled?: boolean;
+  scheduledFor?: string;
   tableNumber?: string;
   tableToken?: string;
   dineInPin?: string;
@@ -467,6 +560,7 @@ export interface IncomingPublicOrderRequest {
   upiRef?: string;
   couponCode?: string;
   loyaltyRedeemed?: number;
+  submittedDeliveryFee?: number;
   submittedGrandTotal?: number;
   items: IncomingOrderItemInput[];
 }
@@ -477,7 +571,13 @@ export interface ValidatedPublicOrderResult {
   customerName: string;
   customerPhone: string;
   deliveryAddress?: string;
+  deliveryLandmark?: string;
+  deliveryPincode?: string;
+  deliveryInstructions?: string;
   orderType: OrderType;
+  isScheduled?: boolean;
+  scheduledFor?: string;
+  pickupCode?: string;
   tableNumber?: string;
   items: OrderItem[];
   subtotal: number;
@@ -485,6 +585,7 @@ export interface ValidatedPublicOrderResult {
   couponCode?: string;
   packagingFee: number;
   deliveryFee: number;
+  serviceChargeAmount: number;
   gstAmount: number;
   loyaltyRedeemed: number;
   loyaltyEarned: number;
@@ -519,8 +620,36 @@ export function validateAndPriceOrder(params: {
     );
   }
 
-  if (!params.allowClosedOverride) {
-    const availability = getStoreAvailability(restaurant, params.now ?? new Date());
+  const nowDate = params.now ?? new Date();
+  let isScheduledPickup = false;
+  let normalizedScheduledFor: string | undefined;
+
+  if (request.orderType === 'pickup' && request.isScheduled) {
+    if (restaurant.allowScheduledPreorders === false) {
+      throw new OrderValidationError(
+        'Scheduled pre-orders are currently disabled for this restaurant.',
+        400,
+        'PREORDERS_DISABLED'
+      );
+    }
+    const slotCheck = validateScheduledPickupSlot({
+      openingTime: restaurant.openingTime,
+      closingTime: restaurant.closingTime,
+      estimatedPickupMins: restaurant.estimatedPickupMins,
+      slotIntervalMins: restaurant.preorderSlotIntervalMins,
+      maxDaysAhead: restaurant.preorderMaxDaysAhead,
+      scheduledForIso: request.scheduledFor,
+      now: nowDate,
+    });
+    if (!slotCheck.valid) {
+      throw new OrderValidationError(slotCheck.error, 400, slotCheck.code);
+    }
+    isScheduledPickup = true;
+    normalizedScheduledFor = slotCheck.normalizedIso;
+  }
+
+  if (!params.allowClosedOverride && !isScheduledPickup) {
+    const availability = getStoreAvailability(restaurant, nowDate);
     if (!availability.isOpenNow) {
       throw new OrderValidationError(
         availability.reason || `${restaurant.name} is currently closed.`,
@@ -551,7 +680,11 @@ export function validateAndPriceOrder(params: {
     throw new OrderValidationError('Invalid order type.', 400, 'INVALID_ORDER_TYPE');
   }
 
-  if (request.paymentMethod !== 'upi_qr' && request.paymentMethod !== 'counter_cash') {
+  if (
+    request.paymentMethod !== 'upi_qr' &&
+    request.paymentMethod !== 'counter_cash' &&
+    request.paymentMethod !== 'card'
+  ) {
     throw new OrderValidationError('Invalid payment method.', 400, 'INVALID_PAYMENT_METHOD');
   }
 
@@ -563,12 +696,46 @@ export function validateAndPriceOrder(params: {
       'PAYMENT_MODE_DISABLED'
     );
   }
+  if (request.paymentMethod === 'card') {
+    if (modes.card === false || restaurant.paymentGatewayProvider === 'none') {
+      throw new OrderValidationError(
+        'Card / Netbanking payment is currently disabled for this restaurant.',
+        400,
+        'PAYMENT_MODE_DISABLED'
+      );
+    }
+  }
   if (request.paymentMethod === 'counter_cash' && !modes.pay_at_counter) {
     throw new OrderValidationError(
       'Pay at Counter / Cash is currently disabled for this restaurant.',
       400,
       'PAYMENT_MODE_DISABLED'
     );
+  }
+  if (request.orderType === 'dine_in') {
+    const payAtTableAllowed = restaurant.dineInPayAtTable !== false;
+    const payAtCounterAllowed = restaurant.dineInPayAtCounter !== false;
+    if (request.paymentMethod === 'upi_qr' && !payAtTableAllowed) {
+      throw new OrderValidationError(
+        'Pay-at-Table UPI QR is currently disabled for dine-in orders.',
+        400,
+        'PAYMENT_MODE_DISABLED'
+      );
+    }
+    if (request.paymentMethod === 'card' && !payAtTableAllowed) {
+      throw new OrderValidationError(
+        'Pay-at-Table Card payment is currently disabled for dine-in orders.',
+        400,
+        'PAYMENT_MODE_DISABLED'
+      );
+    }
+    if (request.paymentMethod === 'counter_cash' && !payAtCounterAllowed) {
+      throw new OrderValidationError(
+        'Pay at Counter is currently disabled for dine-in orders.',
+        400,
+        'PAYMENT_MODE_DISABLED'
+      );
+    }
   }
 
   const customerName = sanitizeCustomerName(request.customerName);
@@ -593,12 +760,48 @@ export function validateAndPriceOrder(params: {
     request.orderType === 'delivery'
       ? sanitizeDeliveryAddress(request.deliveryAddress)
       : '';
-  if (request.orderType === 'delivery' && deliveryAddress.length < 5) {
-    throw new OrderValidationError(
-      'Please enter a valid delivery address.',
-      400,
-      'INVALID_DELIVERY_ADDRESS'
-    );
+  let deliveryLandmark = '';
+  let deliveryPincode = '';
+  let deliveryInstructions = '';
+  if (request.orderType === 'delivery') {
+    if (deliveryAddress.length < 5) {
+      throw new OrderValidationError(
+        'Please enter a valid delivery address.',
+        400,
+        'INVALID_DELIVERY_ADDRESS'
+      );
+    }
+    deliveryLandmark = sanitizeDeliveryLandmark(request.deliveryLandmark);
+    deliveryInstructions = sanitizeDeliveryInstructions(request.deliveryInstructions);
+    const rawPinInput =
+      typeof request.deliveryPincode === 'string'
+        ? request.deliveryPincode.trim()
+        : '';
+    deliveryPincode = sanitizeDeliveryPincode(rawPinInput);
+    const allowedPincodes = normalizeServiceablePincodes(restaurant.serviceablePincodes);
+    if (rawPinInput && !/^\d{6}$/.test(rawPinInput)) {
+      throw new OrderValidationError(
+        'Please enter a valid 6-digit Indian PIN code.',
+        400,
+        'OUT_OF_DELIVERY_ZONE'
+      );
+    }
+    if (allowedPincodes.length > 0) {
+      if (!isValidIndianPincode(deliveryPincode)) {
+        throw new OrderValidationError(
+          'Please enter a valid 6-digit Indian PIN code to verify delivery availability.',
+          400,
+          'OUT_OF_DELIVERY_ZONE'
+        );
+      }
+      if (!allowedPincodes.includes(deliveryPincode)) {
+        throw new OrderValidationError(
+          `Sorry, this restaurant does not deliver to PIN code ${deliveryPincode} yet.`,
+          400,
+          'OUT_OF_DELIVERY_ZONE'
+        );
+      }
+    }
   }
 
   let tableNumber = '';
@@ -810,18 +1013,47 @@ export function validateAndPriceOrder(params: {
     maxLoyaltyAllowed
   );
 
+  if (
+    request.orderType === 'delivery' &&
+    Math.max(0, roundCurrency(Number(restaurant.minOrderAmount ?? 0))) > 0 &&
+    subtotal < roundCurrency(Number(restaurant.minOrderAmount ?? 0))
+  ) {
+    throw new OrderValidationError(
+      `Minimum order value for delivery is ₹${roundCurrency(Number(restaurant.minOrderAmount))}.`,
+      400,
+      'MIN_ORDER_NOT_MET'
+    );
+  }
+
   const loyaltyPct =
     restaurant.loyaltyEnabled === false ? 0 : Math.max(0, Number(restaurant.loyaltyPercent ?? 5));
   const bill = calculateBill({
     subtotal,
     discountAmount,
     deliveryFee: restaurant.deliveryFee,
+    freeDeliveryAbove: restaurant.freeDeliveryAbove,
     packagingFee: restaurant.packagingFee,
+    serviceChargePercent: restaurant.dineInServiceChargePercent,
     gstPercent: restaurant.gstPercent,
     orderType: request.orderType,
     loyaltyRedeemed: clampedLoyaltyRedeemed,
     loyaltyPercent: loyaltyPct,
   });
+
+  if (
+    request.orderType === 'delivery' &&
+    request.submittedDeliveryFee !== undefined &&
+    request.submittedDeliveryFee !== null &&
+    Number.isFinite(Number(request.submittedDeliveryFee))
+  ) {
+    if (Math.abs(roundCurrency(Number(request.submittedDeliveryFee)) - bill.deliveryFee) > 0.05) {
+      throw new OrderValidationError(
+        'Delivery fee does not match current restaurant pricing. Please refresh your cart and try again.',
+        400,
+        'DELIVERY_FEE_TAMPERING'
+      );
+    }
+  }
 
   if (
     request.submittedGrandTotal !== undefined &&
@@ -850,7 +1082,13 @@ export function validateAndPriceOrder(params: {
     customerName,
     customerPhone,
     deliveryAddress: deliveryAddress || undefined,
+    deliveryLandmark: deliveryLandmark || undefined,
+    deliveryPincode: deliveryPincode || undefined,
+    deliveryInstructions: deliveryInstructions || undefined,
     orderType: request.orderType,
+    isScheduled: isScheduledPickup ? true : undefined,
+    scheduledFor: normalizedScheduledFor,
+    pickupCode: request.orderType === 'pickup' ? generatePickupCode() : undefined,
     tableNumber: tableNumber || undefined,
     items: verifiedItems,
     subtotal: bill.subtotal,
@@ -858,6 +1096,7 @@ export function validateAndPriceOrder(params: {
     couponCode: appliedCouponCode,
     packagingFee: bill.packagingFee,
     deliveryFee: bill.deliveryFee,
+    serviceChargeAmount: bill.serviceChargeAmount ?? 0,
     gstAmount: bill.gstAmount,
     loyaltyRedeemed: bill.loyaltyRedeemed ?? 0,
     loyaltyEarned: bill.loyaltyEarned ?? 0,

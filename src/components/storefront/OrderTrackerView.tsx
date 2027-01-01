@@ -16,6 +16,7 @@ import {
   Star,
   ExternalLink,
   Gift,
+  Bike,
 } from 'lucide-react';
 import {
   ORDER_STATUS_LABELS,
@@ -29,16 +30,20 @@ import {
   getContrastTextColor,
   getTrackerPaymentLabel,
 } from '@/src/lib/billing';
+import { formatScheduledSlotLabel } from '@/src/lib/pickupSlots';
 import { formatCustomizationSummary, isSafeExternalUrl } from '@/src/lib/growth';
+import type { PublicTrackingPayload } from '@/src/lib/orderTracking';
+import LiveRiderMap from '@/src/components/LiveRiderMap';
 import { FoodTypeBadge } from '@/src/components/shared/FoodIndicators';
 import { dataService } from '@/src/services/dataService';
 import type { Order, OrderStatus, Restaurant } from '@/src/types';
 
-export const TRACKER_POLL_INTERVAL_MS = 12_000;
+export const TRACKER_POLL_INTERVAL_MS = 5_000;
 
 interface OrderTrackerViewProps {
   order: Order;
   restaurant: Restaurant;
+  orderLiveTrackingEnabled?: boolean;
   onBackToMenu: () => void;
   onViewInOwnerPanel?: () => void;
   onSubmitOrderRating?: (params: {
@@ -78,6 +83,11 @@ const STEP_META: Record<
     caption: 'Fresh & ready for handover',
     icon: BellRing,
   },
+  out_for_delivery: {
+    label: 'Out for Delivery',
+    caption: 'Rider is on the way to you',
+    icon: Bike,
+  },
   delivered: {
     label: 'Delivered',
     caption: 'Enjoy your meal!',
@@ -88,6 +98,7 @@ const STEP_META: Record<
 export function OrderTrackerView({
   order: initialOrder,
   restaurant,
+  orderLiveTrackingEnabled = true,
   onBackToMenu,
   onViewInOwnerPanel,
   onSubmitOrderRating,
@@ -98,6 +109,8 @@ export function OrderTrackerView({
     paymentStatus: Order['paymentStatus'];
     customerRating?: number;
   } | null>(null);
+  const [liveTracking, setLiveTracking] = useState<PublicTrackingPayload | null>(null);
+  const [trackingDisabledByServer, setTrackingDisabledByServer] = useState(false);
 
   const order: Order =
     polledState && polledState.id === initialOrder.id
@@ -114,8 +127,6 @@ export function OrderTrackerView({
   const currentStatus = order.status;
 
   useEffect(() => {
-    // Poll every 12s for lightweight status sync without any public Realtime WebSockets.
-    // Stop automatically once the order reaches a terminal state.
     if (currentStatus === 'delivered' || currentStatus === 'cancelled') {
       return;
     }
@@ -124,24 +135,60 @@ export function OrderTrackerView({
     const pollStatus = async () => {
       try {
         const payload = await dataService.fetchPublicInvoice(orderLookupKey);
-        if (cancelled || !payload?.order) return;
-        setPolledState({
-          id: orderId,
-          status: payload.order.status,
-          paymentStatus: payload.order.paymentStatus,
-          customerRating: payload.order.customerRating,
-        });
+        if (!cancelled && payload?.order) {
+          setPolledState({
+            id: orderId,
+            status: payload.order.status,
+            paymentStatus: payload.order.paymentStatus,
+            customerRating: payload.order.customerRating,
+          });
+        }
       } catch {
         // Keep displaying the last known order state if a transient network error occurs
       }
+
+      if (orderLiveTrackingEnabled && initialOrder.publicBillToken) {
+        const res = await dataService.fetchOrderTracking(
+          orderId,
+          initialOrder.publicBillToken
+        );
+        if (cancelled) return;
+        if (res.ok) {
+          setTrackingDisabledByServer(false);
+          setLiveTracking(res.tracking);
+          setPolledState((prev) => ({
+            id: orderId,
+            status: res.tracking.status,
+            paymentStatus: prev?.paymentStatus ?? initialOrder.paymentStatus,
+            customerRating: prev?.customerRating ?? initialOrder.customerRating,
+          }));
+        } else if (res.code === 'FEATURE_DISABLED') {
+          setTrackingDisabledByServer(true);
+          setLiveTracking(null);
+        }
+      }
     };
 
-    const timer = window.setInterval(pollStatus, TRACKER_POLL_INTERVAL_MS);
+    const initialTimer = window.setTimeout(() => {
+      void pollStatus();
+    }, 0);
+    const timer = window.setInterval(() => {
+      void pollStatus();
+    }, TRACKER_POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(initialTimer);
       window.clearInterval(timer);
     };
-  }, [orderId, orderLookupKey, currentStatus]);
+  }, [
+    orderId,
+    orderLookupKey,
+    currentStatus,
+    orderLiveTrackingEnabled,
+    initialOrder.publicBillToken,
+    initialOrder.paymentStatus,
+    initialOrder.customerRating,
+  ]);
 
   const [selectedStars, setSelectedStars] = useState<number>(order.customerRating || 0);
   const [hoverStars, setHoverStars] = useState<number>(0);
@@ -173,6 +220,9 @@ export function OrderTrackerView({
     orderType: order.orderType,
     tableNumber: order.tableNumber,
     deliveryAddress: order.deliveryAddress,
+    pickupCode: order.pickupCode,
+    isScheduled: order.isScheduled,
+    scheduledFor: order.scheduledFor,
     items: order.items,
     grandTotal: order.grandTotal,
     couponCode: order.couponCode,
@@ -256,6 +306,34 @@ export function OrderTrackerView({
         </p>
       </div>
 
+      {/* Prominent Pickup Code / Pre-Order Slot Card */}
+      {order.orderType === 'pickup' && (order.pickupCode || (order.isScheduled && order.scheduledFor)) && (
+        <div
+          data-testid="tracker-pickup-card"
+          className="rounded-2xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-center space-y-1.5"
+        >
+          {order.isScheduled && order.scheduledFor && (
+            <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase tracking-wider">
+              <Clock className="w-3 h-3" />
+              PRE-ORDER · {formatScheduledSlotLabel(order.scheduledFor)}
+            </div>
+          )}
+          {order.pickupCode && (
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-sky-700">
+                Pickup Verification Code
+              </p>
+              <p className="text-2xl font-mono font-extrabold tracking-widest text-sky-950 mt-0.5 tabular-nums">
+                {order.pickupCode}
+              </p>
+              <p className="text-[11px] text-sky-800/80">
+                Show this code at the counter to collect your order.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Prominent Payment Status Badge */}
       <div
         data-testid="tracker-payment-badge"
@@ -291,95 +369,136 @@ export function OrderTrackerView({
         </span>
       </div>
 
-      {/* Live Status Stepper */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-900">
-            Live Order Status
-          </span>
-          <span
-            data-testid="tracker-status-pill"
-            className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
-              isCancelled
-                ? 'border-red-200 bg-red-50 text-red-700'
-                : order.status === 'delivered'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-slate-200 bg-slate-50 text-slate-800'
-            }`}
-          >
-            {ORDER_STATUS_LABELS[order.status]}
-          </span>
-        </div>
-
-        {isCancelled ? (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-            This order was cancelled by the restaurant. Reach out via WhatsApp below if you
-            have any questions.
+      {/* Live Rider GPS Map (delivery orders when order_live_tracking is ON) */}
+      {order.orderType === 'delivery' &&
+        orderLiveTrackingEnabled &&
+        !trackingDisabledByServer &&
+        liveTracking &&
+        liveTracking.rider && (
+          <div data-testid="tracker-live-rider-map">
+            <LiveRiderMap tracking={liveTracking} accentColor={accent} compact />
           </div>
-        ) : (
-          <ol className="space-y-0" aria-label="Order progress">
-            {ORDER_STATUS_SEQUENCE.map((step, idx) => {
-              const meta = STEP_META[step];
-              const Icon = meta.icon;
-              const isCompleted = idx < currentStepIndex;
-              const isCurrent = idx === currentStepIndex;
-              const isLast = idx === ORDER_STATUS_SEQUENCE.length - 1;
-
-              return (
-                <li
-                  key={step}
-                  data-testid={`tracker-step-${step}`}
-                  data-state={isCurrent ? 'current' : isCompleted ? 'done' : 'upcoming'}
-                  className="flex gap-3"
-                >
-                  <div className="flex flex-col items-center">
-                    <span
-                      className={`w-7 h-7 rounded-full flex items-center justify-center border shrink-0 transition-colors ${
-                        isCurrent
-                          ? 'border-transparent text-white shadow-sm'
-                          : isCompleted
-                            ? 'bg-emerald-600 border-emerald-600 text-white'
-                            : 'bg-white border-slate-200 text-slate-400'
-                      }`}
-                      style={
-                        isCurrent
-                          ? { backgroundColor: accent, color: accentFg }
-                          : undefined
-                      }
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                    </span>
-                    {!isLast && (
-                      <span
-                        className={`w-0.5 flex-1 min-h-[20px] my-0.5 ${
-                          isCompleted ? 'bg-emerald-500' : 'bg-slate-200'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
-                  <div className={`pt-0.5 ${isLast ? 'pb-0' : 'pb-3'}`}>
-                    <div
-                      className={`text-xs font-semibold ${
-                        isCurrent || isCompleted ? 'text-slate-900' : 'text-slate-400'
-                      }`}
-                    >
-                      {meta.label}
-                    </div>
-                    <div
-                      className={`text-[11px] ${
-                        isCurrent ? 'text-slate-600' : 'text-slate-400'
-                      }`}
-                    >
-                      {meta.caption}
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
         )}
-      </div>
+
+      {/* Live Status Stepper (or clean static confirmation card when OFF) */}
+      {!orderLiveTrackingEnabled || trackingDisabledByServer ? (
+        <div
+          data-testid="tracker-static-confirmation"
+          className="rounded-xl border border-slate-200 bg-white p-4 flex items-start gap-3"
+        >
+          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="text-xs font-semibold text-slate-900">
+              Order Confirmed · {ORDER_STATUS_LABELS[order.status]}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Your order {order.id} is received and being handled by {restaurant.name}. Live GPS map tracking is not enabled for this restaurant.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-900">
+              Live Order Status
+            </span>
+            <span
+              data-testid="tracker-status-pill"
+              className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                isCancelled
+                  ? 'border-red-200 bg-red-50 text-red-700'
+                  : order.status === 'delivered'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-slate-200 bg-slate-50 text-slate-800'
+              }`}
+            >
+              {ORDER_STATUS_LABELS[order.status]}
+            </span>
+          </div>
+
+          {isCancelled ? (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+              This order was cancelled by the restaurant. Reach out via WhatsApp below if you
+              have any questions.
+            </div>
+          ) : (
+            <ol className="space-y-0" aria-label="Order progress">
+              {ORDER_STATUS_SEQUENCE.filter(
+                (step) => step !== 'out_for_delivery' || order.orderType === 'delivery'
+              ).map((step, idx, visibleSteps) => {
+                const meta = STEP_META[step];
+                const Icon = meta.icon;
+                const stepSeqIdx = ORDER_STATUS_SEQUENCE.indexOf(step);
+                const isCompleted = stepSeqIdx < currentStepIndex;
+                const isCurrent = stepSeqIdx === currentStepIndex;
+                const isLast = idx === visibleSteps.length - 1;
+                const matchingEvent = (
+                  liveTracking?.trackingEvents ?? order.trackingEvents ?? []
+                ).find((ev) => ev.status === step);
+
+                return (
+                  <li
+                    key={step}
+                    data-testid={`tracker-step-${step}`}
+                    data-state={isCurrent ? 'current' : isCompleted ? 'done' : 'upcoming'}
+                    className="flex gap-3"
+                  >
+                    <div className="flex flex-col items-center">
+                      <span
+                        className={`w-7 h-7 rounded-full flex items-center justify-center border shrink-0 transition-colors ${
+                          isCurrent
+                            ? 'border-transparent text-white shadow-sm'
+                            : isCompleted
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'bg-white border-slate-200 text-slate-400'
+                        }`}
+                        style={
+                          isCurrent
+                            ? { backgroundColor: accent, color: accentFg }
+                            : undefined
+                        }
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </span>
+                      {!isLast && (
+                        <span
+                          className={`w-0.5 flex-1 min-h-[20px] my-0.5 ${
+                            isCompleted ? 'bg-emerald-500' : 'bg-slate-200'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <div className={`pt-0.5 ${isLast ? 'pb-0' : 'pb-3'}`}>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-xs font-semibold ${
+                            isCurrent || isCompleted ? 'text-slate-900' : 'text-slate-400'
+                          }`}
+                        >
+                          {meta.label}
+                        </span>
+                        {matchingEvent?.timestamp && (
+                          <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                            {formatOrderTime(matchingEvent.timestamp)}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`text-[11px] ${
+                          isCurrent ? 'text-slate-600' : 'text-slate-400'
+                        }`}
+                      >
+                        {matchingEvent?.note || meta.caption}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </div>
+      )}
 
       {/* Smart Google Review Booster (Delivered Orders Only) */}
       {order.status === 'delivered' && (

@@ -15,27 +15,9 @@ import {
 } from '@/src/lib/supabaseMappers';
 import type { Restaurant } from '@/src/types';
 
-const PUBLIC_CACHE_HEADER = 'public, s-maxage=60, stale-while-revalidate=300';
+import { readServerSupabaseConfig } from '@/src/lib/supabase';
 
-function readServerSupabaseConfig(): { url: string; anonKey: string } | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    ''
-  ).trim();
-  const anonKey = (
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    ''
-  ).trim();
-  if (!url || !anonKey || anonKey.length < 20) return null;
-  try {
-    new URL(url);
-    return { url, anonKey };
-  } catch {
-    return null;
-  }
-}
+const PUBLIC_CACHE_HEADER = 'public, s-maxage=60, stale-while-revalidate=300';
 
 function toPublicRestaurant(r: Restaurant) {
   // Strip private operational secrets such as dineInPin from public menu responses.

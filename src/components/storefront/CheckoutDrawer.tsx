@@ -24,8 +24,26 @@ import {
   Lock,
   AlertTriangle,
   KeyRound,
+  MapPin,
+  Clock,
+  CheckCircle2,
+  Truck,
+  CalendarClock,
+  CreditCard,
 } from 'lucide-react';
-import { sanitizeDineInPin, isValidDineInPin } from '@/src/lib/security';
+import {
+  generatePickupSlots,
+  normalizePickupConfig,
+} from '@/src/lib/pickupSlots';
+import {
+  isPincodeServiceable,
+  normalizeServiceablePincodes,
+  sanitizeDeliveryInstructions,
+  sanitizeDeliveryLandmark,
+  sanitizeDeliveryPincode,
+  sanitizeDineInPin,
+  isValidDineInPin,
+} from '@/src/lib/security';
 import {
   buildUpiPaymentUri,
   calculateBill,
@@ -78,6 +96,11 @@ interface CheckoutDrawerProps {
   invalidTableQr?: boolean;
   verifyingTableQr?: boolean;
   trackedOrder?: Order | null;
+  deliveryEnabled?: boolean;
+  takeawayEnabled?: boolean;
+  dineInEnabled?: boolean;
+  orderLiveTrackingEnabled?: boolean;
+  paymentsSplitEnabled?: boolean;
   orderingBlockedReason: string | null;
   onClose: () => void;
   onSwitchToTracker?: () => void;
@@ -91,6 +114,9 @@ interface CheckoutDrawerProps {
     customerName: string;
     customerPhone: string;
     deliveryAddress?: string;
+    deliveryLandmark?: string;
+    deliveryPincode?: string;
+    deliveryInstructions?: string;
     orderType: OrderType;
     tableNumber?: string;
     tableToken?: string;
@@ -99,6 +125,8 @@ interface CheckoutDrawerProps {
     upiRef?: string;
     couponCode?: string;
     loyaltyRedeemed?: number;
+    isScheduled?: boolean;
+    scheduledFor?: string;
   }) => Order | Promise<Order>;
   onSubmitOrderRating?: (params: {
     orderId: string;
@@ -109,6 +137,12 @@ interface CheckoutDrawerProps {
   }) => Promise<void> | void;
   onViewInOwnerPanel?: () => void;
 }
+
+const DELIVERY_INSTRUCTION_CHIPS = [
+  'Call on arrival',
+  'Leave at security/gate',
+  "Don't ring bell",
+] as const;
 
 const ORDER_TYPES: {
   id: OrderType;
@@ -133,6 +167,11 @@ export function CheckoutDrawer({
   invalidTableQr = false,
   verifyingTableQr = false,
   trackedOrder,
+  deliveryEnabled = true,
+  takeawayEnabled = true,
+  dineInEnabled = true,
+  orderLiveTrackingEnabled = true,
+  paymentsSplitEnabled = true,
   orderingBlockedReason,
   onClose,
   onSwitchToTracker,
@@ -145,16 +184,134 @@ export function CheckoutDrawer({
   onSubmitOrderRating,
   onViewInOwnerPanel,
 }: CheckoutDrawerProps) {
-  const canUpi = Boolean(
+  const baseCanUpi = Boolean(
     restaurant.paymentModes?.upi_qr &&
       (isValidUpiId(restaurant.upiId || '') || isSafeImageUrl(restaurant.upiQrImageUrl || ''))
   );
-  const canCounter = restaurant.paymentModes?.pay_at_counter !== false;
-  const defaultMethod: PaymentMethod = canUpi ? 'upi_qr' : 'counter_cash';
+  const baseCanCounter = restaurant.paymentModes?.pay_at_counter !== false;
+  const defaultMethod: PaymentMethod = baseCanUpi ? 'upi_qr' : 'counter_cash';
 
-  const [orderType, setOrderType] = useState<OrderType>(
-    verifiedTable ? 'dine_in' : 'delivery'
+  const pickupConfig = useMemo(() => normalizePickupConfig(restaurant), [restaurant]);
+  const pickupDayGroups = useMemo(() => {
+    if (!takeawayEnabled || !pickupConfig.allowScheduledPreorders) return [];
+    return generatePickupSlots({
+      openingTime: restaurant.openingTime,
+      closingTime: restaurant.closingTime,
+      estimatedPickupMins: pickupConfig.estimatedPickupMins,
+      slotIntervalMins: pickupConfig.preorderSlotIntervalMins,
+      maxDaysAhead: pickupConfig.preorderMaxDaysAhead,
+    });
+  }, [
+    takeawayEnabled,
+    pickupConfig.allowScheduledPreorders,
+    pickupConfig.estimatedPickupMins,
+    pickupConfig.preorderSlotIntervalMins,
+    pickupConfig.preorderMaxDaysAhead,
+    restaurant.openingTime,
+    restaurant.closingTime,
+  ]);
+
+  const canPreorderWhenClosed = Boolean(
+    orderingBlockedReason &&
+      restaurant.isActive &&
+      restaurant.billingStatus !== 'suspended' &&
+      takeawayEnabled &&
+      pickupConfig.allowScheduledPreorders &&
+      pickupDayGroups.length > 0
   );
+
+  const availableOrderTypes = useMemo(() => {
+    return ORDER_TYPES.filter((t) => {
+      if (t.id === 'delivery') return deliveryEnabled;
+      if (t.id === 'pickup') return takeawayEnabled;
+      return dineInEnabled;
+    });
+  }, [deliveryEnabled, takeawayEnabled, dineInEnabled]);
+
+  const noChannelsForCustomer =
+    !deliveryEnabled && !takeawayEnabled && (!dineInEnabled || !verifiedTable);
+
+  const [selectedOrderType, setSelectedOrderType] = useState<OrderType>(() => {
+    if (canPreorderWhenClosed) return 'pickup';
+    if (dineInEnabled && verifiedTable) return 'dine_in';
+    if (deliveryEnabled) return 'delivery';
+    if (takeawayEnabled) return 'pickup';
+    return 'dine_in';
+  });
+
+  // Derive effective orderType without synchronous setState in useEffect when flags toggle OFF
+  const orderType: OrderType = useMemo(() => {
+    if (availableOrderTypes.some((t) => t.id === selectedOrderType)) {
+      return selectedOrderType;
+    }
+    if (dineInEnabled && verifiedTable) return 'dine_in';
+    if (deliveryEnabled) return 'delivery';
+    if (takeawayEnabled) return 'pickup';
+    return 'dine_in';
+  }, [
+    availableOrderTypes,
+    selectedOrderType,
+    dineInEnabled,
+    verifiedTable,
+    deliveryEnabled,
+    takeawayEnabled,
+  ]);
+
+  const baseCanCard =
+    paymentsSplitEnabled &&
+    restaurant.paymentModes?.card !== false &&
+    restaurant.paymentGatewayProvider !== 'none';
+  const canUpi =
+    orderType === 'dine_in'
+      ? baseCanUpi && restaurant.dineInPayAtTable !== false
+      : baseCanUpi;
+  const canCard =
+    orderType === 'dine_in'
+      ? baseCanCard && restaurant.dineInPayAtTable !== false
+      : baseCanCard;
+  const canCounter =
+    orderType === 'dine_in'
+      ? baseCanCounter && restaurant.dineInPayAtCounter !== false
+      : baseCanCounter;
+
+  const [pickupTimingChoice, setPickupTimingChoice] = useState<'asap' | 'scheduled'>(
+    canPreorderWhenClosed ? 'scheduled' : 'asap'
+  );
+  const pickupTimingMode: 'asap' | 'scheduled' =
+    !pickupConfig.allowScheduledPreorders || pickupDayGroups.length === 0
+      ? 'asap'
+      : canPreorderWhenClosed
+        ? 'scheduled'
+        : pickupTimingChoice;
+  const [selectedSlotDayKey, setSelectedSlotDayKey] = useState<string>('');
+  const [selectedSlotIso, setSelectedSlotIso] = useState<string>('');
+
+  const activeDayGroup = useMemo(() => {
+    if (pickupDayGroups.length === 0) return null;
+    return pickupDayGroups.find((g) => g.dateKey === selectedSlotDayKey) || pickupDayGroups[0];
+  }, [pickupDayGroups, selectedSlotDayKey]);
+
+  const effectiveSelectedSlotIso = useMemo(() => {
+    if (pickupTimingMode !== 'scheduled' || pickupDayGroups.length === 0) return '';
+    const allSlots = pickupDayGroups.flatMap((g) => g.slots);
+    if (selectedSlotIso && allSlots.some((s) => s.iso === selectedSlotIso)) {
+      return selectedSlotIso;
+    }
+    return activeDayGroup?.slots[0]?.iso || allSlots[0]?.iso || '';
+  }, [pickupTimingMode, pickupDayGroups, selectedSlotIso, activeDayGroup]);
+
+  const isClosedPreorderBypass = Boolean(
+    canPreorderWhenClosed &&
+      orderType === 'pickup' &&
+      pickupTimingMode === 'scheduled' &&
+      effectiveSelectedSlotIso
+  );
+  const effectiveBlockedReason = noChannelsForCustomer
+    ? 'Online ordering is currently unavailable. Please order at the counter or scan a table QR.'
+    : isClosedPreorderBypass
+      ? null
+      : orderingBlockedReason;
+
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(defaultMethod);
   const [draftOrderId, setDraftOrderId] = useState<string>(() => generateDraftOrderId());
   const [upiRef, setUpiRef] = useState('');
@@ -163,6 +320,9 @@ export function CheckoutDrawer({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryLandmark, setDeliveryLandmark] = useState('');
+  const [deliveryPincode, setDeliveryPincode] = useState('');
+  const [deliveryInstructions, setDeliveryInstructions] = useState('');
   const [dineInPin, setDineInPin] = useState('');
   const [couponInput, setCouponInput] = useState('');
   const [appliedCouponCode, setAppliedCouponCode] = useState<string>('');
@@ -171,6 +331,20 @@ export function CheckoutDrawer({
   const [formError, setFormError] = useState('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+
+  const allowedPincodes = useMemo(
+    () => normalizeServiceablePincodes(restaurant.serviceablePincodes),
+    [restaurant.serviceablePincodes]
+  );
+  const pincodeCheck = useMemo(
+    () => isPincodeServiceable(allowedPincodes, deliveryPincode),
+    [allowedPincodes, deliveryPincode]
+  );
+  const estimatedDeliveryMins = Math.min(
+    180,
+    Math.max(5, Math.round(restaurant.estimatedDeliveryMins ?? 35) || 35)
+  );
+  const freeDeliveryThreshold = Math.max(0, Number(restaurant.freeDeliveryAbove ?? 0));
 
   const requirePinForTable = Boolean(
     verifiedTable?.requireDineInPin ?? restaurant.requireDineInPin
@@ -190,10 +364,20 @@ export function CheckoutDrawer({
   // Derive active payment method safely in case tenant config changed
   const effectivePaymentMethod: PaymentMethod =
     paymentMethod === 'upi_qr' && !canUpi
-      ? 'counter_cash'
-      : paymentMethod === 'counter_cash' && !canCounter && canUpi
-        ? 'upi_qr'
-        : paymentMethod;
+      ? canCard
+        ? 'card'
+        : 'counter_cash'
+      : paymentMethod === 'card' && !canCard
+        ? canUpi
+          ? 'upi_qr'
+          : 'counter_cash'
+        : paymentMethod === 'counter_cash' && !canCounter
+          ? canUpi
+            ? 'upi_qr'
+            : canCard
+              ? 'card'
+              : 'counter_cash'
+          : paymentMethod;
 
   const subtotal = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.price * item.qty, 0),
@@ -239,7 +423,9 @@ export function CheckoutDrawer({
         subtotal,
         discountAmount: couponValidation.valid ? couponValidation.discount : 0,
         deliveryFee: restaurant.deliveryFee,
+        freeDeliveryAbove: freeDeliveryThreshold,
         packagingFee: restaurant.packagingFee,
+        serviceChargePercent: restaurant.dineInServiceChargePercent,
         gstPercent: restaurant.gstPercent,
         orderType,
         loyaltyRedeemed: redeemLoyalty ? availableLoyalty : 0,
@@ -250,7 +436,9 @@ export function CheckoutDrawer({
       couponValidation.valid,
       couponValidation.discount,
       restaurant.deliveryFee,
+      freeDeliveryThreshold,
       restaurant.packagingFee,
+      restaurant.dineInServiceChargePercent,
       restaurant.gstPercent,
       orderType,
       redeemLoyalty,
@@ -258,6 +446,23 @@ export function CheckoutDrawer({
       loyaltyPct,
     ]
   );
+
+  const discountedSubtotal = Math.max(
+    0,
+    subtotal - (couponValidation.valid ? couponValidation.discount : 0)
+  );
+  const freeDeliveryUnlocked =
+    orderType === 'delivery' &&
+    freeDeliveryThreshold > 0 &&
+    discountedSubtotal >= freeDeliveryThreshold;
+  const freeDeliveryShortfall =
+    freeDeliveryThreshold > 0
+      ? Math.max(0, freeDeliveryThreshold - discountedSubtotal)
+      : 0;
+  const freeDeliveryProgressPct =
+    freeDeliveryThreshold > 0
+      ? Math.min(100, Math.round((discountedSubtotal / freeDeliveryThreshold) * 100))
+      : 0;
 
   const upsellItems = useMemo(
     () => pickUpsellItems(menuItems, cartItems, categories, 3),
@@ -323,8 +528,8 @@ export function CheckoutDrawer({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingOrder) return;
-    if (orderingBlockedReason) {
-      setFormError(orderingBlockedReason);
+    if (effectiveBlockedReason) {
+      setFormError(effectiveBlockedReason);
       return;
     }
     if (cartItems.length === 0) {
@@ -352,6 +557,18 @@ export function CheckoutDrawer({
       setFormError('Please enter a delivery address.');
       return;
     }
+    if (orderType === 'delivery' && !pincodeCheck.serviceable) {
+      if (pincodeCheck.reason === 'out_of_zone') {
+        setFormError(
+          `Sorry, this restaurant does not deliver to PIN code ${deliveryPincode} yet.`
+        );
+      } else if (pincodeCheck.reason === 'required') {
+        setFormError('Please enter a valid 6-digit Indian PIN code for delivery.');
+      } else {
+        setFormError('Please enter a valid 6-digit Indian PIN code.');
+      }
+      return;
+    }
     if (orderType === 'dine_in' && !verifiedTable) {
       setFormError(
         'Invalid or expired table QR. Please scan the QR code on your table.'
@@ -363,6 +580,11 @@ export function CheckoutDrawer({
       return;
     }
 
+    if (orderType === 'pickup' && pickupTimingMode === 'scheduled' && !effectiveSelectedSlotIso) {
+      setFormError('Please select a pickup time slot for your pre-order.');
+      return;
+    }
+
     setFormError('');
     setSubmittingOrder(true);
     try {
@@ -371,7 +593,24 @@ export function CheckoutDrawer({
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         deliveryAddress: orderType === 'delivery' ? deliveryAddress.trim() : undefined,
+        deliveryLandmark:
+          orderType === 'delivery'
+            ? sanitizeDeliveryLandmark(deliveryLandmark) || undefined
+            : undefined,
+        deliveryPincode:
+          orderType === 'delivery'
+            ? sanitizeDeliveryPincode(deliveryPincode) || undefined
+            : undefined,
+        deliveryInstructions:
+          orderType === 'delivery'
+            ? sanitizeDeliveryInstructions(deliveryInstructions) || undefined
+            : undefined,
         orderType,
+        isScheduled: orderType === 'pickup' && pickupTimingMode === 'scheduled',
+        scheduledFor:
+          orderType === 'pickup' && pickupTimingMode === 'scheduled'
+            ? effectiveSelectedSlotIso
+            : undefined,
         tableToken: orderType === 'dine_in' ? verifiedTable?.qrToken : undefined,
         dineInPin:
           orderType === 'dine_in' && requirePinForTable
@@ -385,8 +624,14 @@ export function CheckoutDrawer({
       setConfirmedOrder(created);
       setAppliedCouponCode('');
       setCouponInput('');
+      setDeliveryLandmark('');
+      setDeliveryPincode('');
+      setDeliveryInstructions('');
       setDineInPin('');
       setRedeemLoyalty(false);
+      setPickupTimingChoice(canPreorderWhenClosed ? 'scheduled' : 'asap');
+      setSelectedSlotDayKey('');
+      setSelectedSlotIso('');
       onSwitchToTracker?.();
     } catch (err) {
       setFormError(
@@ -451,6 +696,7 @@ export function CheckoutDrawer({
               <OrderTrackerView
                 order={activeTrackedOrder}
                 restaurant={restaurant}
+                orderLiveTrackingEnabled={orderLiveTrackingEnabled}
                 onBackToMenu={handleClose}
                 onSubmitOrderRating={onSubmitOrderRating}
                 onViewInOwnerPanel={
@@ -483,9 +729,18 @@ export function CheckoutDrawer({
                 className="flex-1 flex flex-col min-h-0"
               >
                 <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-                  {orderingBlockedReason && (
+                  {effectiveBlockedReason && (
                     <div className="px-3.5 py-2.5 rounded-lg border border-red-200 bg-red-50 text-xs font-medium text-red-700">
-                      {orderingBlockedReason}
+                      {effectiveBlockedReason}
+                    </div>
+                  )}
+
+                  {isClosedPreorderBypass && orderingBlockedReason && (
+                    <div
+                      data-testid="preorder-closed-notice"
+                      className="px-3.5 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-900"
+                    >
+                      {orderingBlockedReason} Scheduling a Pickup Pre-Order below.
                     </div>
                   )}
 
@@ -496,17 +751,47 @@ export function CheckoutDrawer({
                   )}
 
                   {/* Order Type Segmented Control */}
-                  <div className="bg-white border border-stone-200/80 shadow-[0_2px_10px_rgba(0,0,0,0.03)] rounded-2xl p-3.5 space-y-2">
-                    <span className="text-xs font-bold text-zinc-900">Order Type</span>
-                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-stone-100/90">
-                      {ORDER_TYPES.map((type) => {
+                  <div className="bg-white border border-stone-200/80 shadow-[0_2px_10px_rgba(0,0,0,0.03)] rounded-2xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-zinc-900">Order Type</span>
+                      {deliveryEnabled && orderType === 'delivery' && (
+                        <span
+                          data-testid="checkout-delivery-eta"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full tabular-nums"
+                        >
+                          <Clock className="w-3 h-3" />~{estimatedDeliveryMins} mins
+                        </span>
+                      )}
+                      {takeawayEnabled && orderType === 'pickup' && (
+                        <span
+                          data-testid="checkout-pickup-eta"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 bg-sky-50 border border-sky-200/70 px-2 py-0.5 rounded-full tabular-nums"
+                        >
+                          <Clock className="w-3 h-3" />
+                          {pickupTimingMode === 'scheduled'
+                            ? 'Pre-Order Slot'
+                            : `Ready ~${pickupConfig.estimatedPickupMins} mins`}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`grid gap-1 p-1 rounded-xl bg-stone-100/90 ${
+                        availableOrderTypes.length === 1
+                          ? 'grid-cols-1'
+                          : availableOrderTypes.length === 2
+                            ? 'grid-cols-2'
+                            : 'grid-cols-3'
+                      }`}
+                    >
+                      {availableOrderTypes.map((type) => {
                         const Icon = type.icon;
                         const active = orderType === type.id;
                         return (
                           <button
                             key={type.id}
                             type="button"
-                            onClick={() => setOrderType(type.id)}
+                            data-testid={`checkout-order-type-${type.id}`}
+                            onClick={() => setSelectedOrderType(type.id)}
                             className={`h-9 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
                               active
                                 ? 'bg-white text-zinc-900 shadow-sm'
@@ -514,11 +799,138 @@ export function CheckoutDrawer({
                             }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
-                            {type.label}
+                            <span>{type.label}</span>
                           </button>
                         );
                       })}
                     </div>
+
+                    {/* Free Delivery Progress Strip */}
+                    {deliveryEnabled && orderType === 'delivery' && freeDeliveryThreshold > 0 && (
+                      freeDeliveryUnlocked ? (
+                        <div
+                          data-testid="free-delivery-unlocked"
+                          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 flex items-center gap-2 text-xs font-semibold text-emerald-800"
+                        >
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>Free Delivery Unlocked!</span>
+                        </div>
+                      ) : (
+                        <div
+                          data-testid="free-delivery-progress"
+                          className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-900 tabular-nums">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Truck className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                              Add {formatINR(freeDeliveryShortfall)} more for FREE Delivery
+                            </span>
+                            <span className="text-amber-700">{freeDeliveryProgressPct}%</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-amber-200/60 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-amber-500 transition-all duration-300"
+                              style={{ width: `${freeDeliveryProgressPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      )
+                    )}
+
+                    {/* Takeaway / Pickup Instructions & Scheduled Pre-Order Selector */}
+                    {takeawayEnabled && orderType === 'pickup' && (
+                      <div className="space-y-3 pt-1" data-testid="checkout-pickup-panel">
+                        {pickupConfig.pickupInstructions && (
+                          <div className="rounded-xl border border-sky-200/80 bg-sky-50/70 px-3 py-2 flex items-start gap-2 text-[11px] text-sky-900">
+                            <MapPin className="w-3.5 h-3.5 mt-0.5 text-sky-700 shrink-0" />
+                            <span>{pickupConfig.pickupInstructions}</span>
+                          </div>
+                        )}
+
+                        {pickupConfig.allowScheduledPreorders && pickupDayGroups.length > 0 && (
+                          <div className="space-y-2.5">
+                            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-stone-100/90">
+                              <button
+                                type="button"
+                                data-testid="pickup-timing-asap"
+                                disabled={canPreorderWhenClosed}
+                                onClick={() => setPickupTimingChoice('asap')}
+                                className={`h-8 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
+                                  pickupTimingMode === 'asap'
+                                    ? 'bg-white text-zinc-900 shadow-sm'
+                                    : 'text-stone-600 hover:text-zinc-900'
+                                }`}
+                              >
+                                <Clock className="w-3 h-3" />
+                                ASAP (~{pickupConfig.estimatedPickupMins}m)
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="pickup-timing-scheduled"
+                                onClick={() => setPickupTimingChoice('scheduled')}
+                                className={`h-8 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all ${
+                                  pickupTimingMode === 'scheduled'
+                                    ? 'bg-white text-zinc-900 shadow-sm'
+                                    : 'text-stone-600 hover:text-zinc-900'
+                                }`}
+                              >
+                                <CalendarClock className="w-3 h-3" />
+                                Schedule Pre-Order
+                              </button>
+                            </div>
+
+                            {pickupTimingMode === 'scheduled' && activeDayGroup && (
+                              <div className="space-y-2" data-testid="pickup-slot-picker">
+                                <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                                  {pickupDayGroups.map((group) => {
+                                    const active = group.dateKey === activeDayGroup.dateKey;
+                                    return (
+                                      <button
+                                        key={group.dateKey}
+                                        type="button"
+                                        data-testid={`pickup-day-tab-${group.dateKey}`}
+                                        onClick={() => {
+                                          setSelectedSlotDayKey(group.dateKey);
+                                          setSelectedSlotIso(group.slots[0]?.iso || '');
+                                        }}
+                                        className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                                          active
+                                            ? 'bg-zinc-900 text-white border-zinc-900'
+                                            : 'bg-white text-stone-600 border-stone-200 hover:border-stone-300'
+                                        }`}
+                                      >
+                                        {group.dayLabel}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+                                  {activeDayGroup.slots.map((slot) => {
+                                    const active = effectiveSelectedSlotIso === slot.iso;
+                                    return (
+                                      <button
+                                        key={slot.iso}
+                                        type="button"
+                                        data-testid="pickup-slot-chip"
+                                        onClick={() => setSelectedSlotIso(slot.iso)}
+                                        className={`h-8 rounded-lg border text-[11px] font-semibold tabular-nums transition-all ${
+                                          active
+                                            ? 'bg-zinc-900 text-white border-zinc-900 shadow-xs'
+                                            : 'bg-stone-50 text-stone-700 border-stone-200/80 hover:bg-stone-100'
+                                        }`}
+                                      >
+                                        {slot.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Cart Items */}
@@ -645,7 +1057,7 @@ export function CheckoutDrawer({
                                 </span>
                                 <button
                                   type="button"
-                                  disabled={Boolean(orderingBlockedReason)}
+                                  disabled={Boolean(effectiveBlockedReason)}
                                   onClick={() => onAddUpsellItem(item)}
                                   data-testid={`upsell-add-${item.id}`}
                                   className="h-6 px-2 rounded-full border border-stone-200/80 bg-stone-50 text-[10px] font-bold text-zinc-900 hover:bg-zinc-900 hover:text-white transition-colors disabled:opacity-50"
@@ -703,22 +1115,133 @@ export function CheckoutDrawer({
                     </div>
 
                     {orderType === 'delivery' && (
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="cust-address"
-                          className="block text-[11px] font-medium text-slate-600"
-                        >
-                          Delivery Address *
-                        </label>
-                        <input
-                          id="cust-address"
-                          type="text"
-                          required
-                          value={deliveryAddress}
-                          onChange={(e) => setDeliveryAddress(e.target.value)}
-                          placeholder="Flat / House No., Street, Landmark"
-                          className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
-                        />
+                      <div className="space-y-3 pt-1">
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="cust-address"
+                            className="block text-[11px] font-medium text-slate-600"
+                          >
+                            Delivery Address *
+                          </label>
+                          <input
+                            id="cust-address"
+                            data-testid="checkout-delivery-address"
+                            type="text"
+                            required
+                            value={deliveryAddress}
+                            onChange={(e) => setDeliveryAddress(e.target.value)}
+                            placeholder="Flat / House No., Building, Street"
+                            className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="cust-landmark"
+                              className="block text-[11px] font-medium text-slate-600"
+                            >
+                              Landmark (optional)
+                            </label>
+                            <input
+                              id="cust-landmark"
+                              data-testid="checkout-delivery-landmark"
+                              type="text"
+                              maxLength={120}
+                              value={deliveryLandmark}
+                              onChange={(e) => setDeliveryLandmark(e.target.value)}
+                              placeholder="Near Metro / Temple"
+                              className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="cust-pincode"
+                              className="text-[11px] font-medium text-slate-600 inline-flex items-center gap-1"
+                            >
+                              <MapPin className="w-3 h-3 text-slate-400" />
+                              6-Digit PIN Code {allowedPincodes.length > 0 ? '*' : '(optional)'}
+                            </label>
+                            <input
+                              id="cust-pincode"
+                              data-testid="checkout-delivery-pincode"
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={6}
+                              required={allowedPincodes.length > 0}
+                              value={deliveryPincode}
+                              onChange={(e) =>
+                                setDeliveryPincode(sanitizeDeliveryPincode(e.target.value))
+                              }
+                              placeholder="e.g. 560038"
+                              className={`w-full h-9 px-3 rounded-lg border text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 ${
+                                deliveryPincode.length > 0 && !pincodeCheck.serviceable
+                                  ? 'border-rose-300 bg-rose-50/40 focus:ring-rose-500/20'
+                                  : deliveryPincode.length === 6 && pincodeCheck.serviceable
+                                    ? 'border-emerald-300 bg-emerald-50/30 focus:ring-emerald-500/20'
+                                    : 'border-slate-200 focus:ring-slate-900/10'
+                              }`}
+                            />
+                            {deliveryPincode.length > 0 && (
+                              <p
+                                data-testid="pincode-serviceability-feedback"
+                                className={`text-[10px] font-semibold ${
+                                  pincodeCheck.serviceable
+                                    ? 'text-emerald-700'
+                                    : 'text-rose-600'
+                                }`}
+                              >
+                                {pincodeCheck.serviceable
+                                  ? 'Delivery available for this PIN code'
+                                  : pincodeCheck.reason === 'out_of_zone'
+                                    ? `Sorry, not deliverable to ${deliveryPincode} yet`
+                                    : 'Enter a valid 6-digit Indian PIN code'}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="cust-delivery-instructions"
+                            className="block text-[11px] font-medium text-slate-600"
+                          >
+                            Delivery Instructions (optional)
+                          </label>
+                          <div className="flex flex-wrap gap-1.5">
+                            {DELIVERY_INSTRUCTION_CHIPS.map((chip) => {
+                              const active = deliveryInstructions === chip;
+                              return (
+                                <button
+                                  key={chip}
+                                  type="button"
+                                  data-testid={`instruction-chip-${chip.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                                  onClick={() =>
+                                    setDeliveryInstructions(active ? '' : chip)
+                                  }
+                                  className={`px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors ${
+                                    active
+                                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                                      : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                                  }`}
+                                >
+                                  {chip}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <input
+                            id="cust-delivery-instructions"
+                            data-testid="checkout-delivery-instructions"
+                            type="text"
+                            maxLength={200}
+                            value={deliveryInstructions}
+                            onChange={(e) => setDeliveryInstructions(e.target.value)}
+                            placeholder="Add note for delivery executive"
+                            className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                          />
+                        </div>
                       </div>
                     )}
 
@@ -972,10 +1495,21 @@ export function CheckoutDrawer({
                       </div>
                     ) : null}
                     <div className="flex justify-between text-stone-600">
-                      <span>Packaging Fee</span>
+                      <span>
+                        Packaging Fee
+                        {orderType === 'dine_in' ? (
+                          <span className="ml-1.5 text-emerald-700 font-medium">
+                            (Waived for Dine-In)
+                          </span>
+                        ) : null}
+                      </span>
                       <span
                         data-testid="bill-packaging"
-                        className="font-medium tabular-nums text-zinc-900"
+                        className={`tabular-nums ${
+                          bill.packagingFee === 0 && orderType === 'dine_in'
+                            ? 'text-emerald-700 font-semibold'
+                            : 'font-medium text-zinc-900'
+                        }`}
                       >
                         {formatINR(bill.packagingFee)}
                       </span>
@@ -983,11 +1517,15 @@ export function CheckoutDrawer({
                     <div className="flex justify-between text-stone-600">
                       <span>
                         Delivery Fee
-                        {orderType !== 'delivery' && (
+                        {orderType !== 'delivery' ? (
                           <span className="ml-1.5 text-emerald-700 font-medium">
                             (Waived for {formatOrderType(orderType)})
                           </span>
-                        )}
+                        ) : freeDeliveryUnlocked ? (
+                          <span className="ml-1.5 text-emerald-700 font-medium">
+                            (Free above {formatINR(freeDeliveryThreshold)})
+                          </span>
+                        ) : null}
                       </span>
                       <span
                         data-testid="bill-delivery"
@@ -998,6 +1536,17 @@ export function CheckoutDrawer({
                         {formatINR(bill.deliveryFee)}
                       </span>
                     </div>
+                    {bill.serviceChargeAmount && bill.serviceChargeAmount > 0 ? (
+                      <div className="flex justify-between text-stone-600">
+                        <span>Service Charge ({bill.serviceChargePercent}%)</span>
+                        <span
+                          data-testid="bill-service-charge"
+                          className="font-medium tabular-nums text-zinc-900"
+                        >
+                          {formatINR(bill.serviceChargeAmount)}
+                        </span>
+                      </div>
+                    ) : null}
                     <div className="flex justify-between text-stone-600">
                       <span>GST ({bill.gstPercent}%)</span>
                       <span
@@ -1075,6 +1624,45 @@ export function CheckoutDrawer({
                             }`}
                           >
                             {effectivePaymentMethod === 'upi_qr' && (
+                              <span className="w-2 h-2 rounded-full bg-zinc-900" />
+                            )}
+                          </span>
+                        </button>
+                      )}
+
+                      {canCard && (
+                        <button
+                          type="button"
+                          data-testid="checkout-pay-card"
+                          onClick={() => setPaymentMethod('card')}
+                          aria-pressed={effectivePaymentMethod === 'card'}
+                          className={`w-full p-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all duration-200 ${
+                            effectivePaymentMethod === 'card'
+                              ? 'border-zinc-900 bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06)]'
+                              : 'border-stone-200/80 bg-white/80 hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200/70 flex items-center justify-center shrink-0">
+                              <CreditCard className="w-4 h-4 text-indigo-700" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-zinc-900">
+                                Card / Netbanking
+                              </div>
+                              <div className="text-[11px] text-stone-500">
+                                Visa, Mastercard, RuPay · Instant checkout
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${
+                              effectivePaymentMethod === 'card'
+                                ? 'border-zinc-900'
+                                : 'border-stone-300'
+                            }`}
+                          >
+                            {effectivePaymentMethod === 'card' && (
                               <span className="w-2 h-2 rounded-full bg-zinc-900" />
                             )}
                           </span>
@@ -1286,6 +1874,29 @@ export function CheckoutDrawer({
                         </div>
                       </div>
                     )}
+                    {effectivePaymentMethod === 'card' && canCard && (
+                      <div
+                        data-testid="card-gateway-panel"
+                        className="rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-4 space-y-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-indigo-950 inline-flex items-center gap-1.5">
+                            <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                            {restaurant.paymentGatewayProvider === 'razorpay'
+                              ? 'Razorpay Checkout Ready'
+                              : restaurant.paymentGatewayProvider === 'cashfree'
+                                ? 'Cashfree Checkout Ready'
+                                : 'Simulated Card Gateway (Demo)'}
+                          </span>
+                          <span className="font-mono font-bold text-indigo-900 tabular-nums">
+                            {formatINR(bill.grandTotal)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-indigo-900/80 leading-relaxed">
+                          Your order is placed securely and held for card payment verification. After ordering, you can also split the bill on your digital e-Bill page.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1294,7 +1905,7 @@ export function CheckoutDrawer({
                   <button
                     type="submit"
                     disabled={
-                      Boolean(orderingBlockedReason) ||
+                      Boolean(effectiveBlockedReason) ||
                       belowMinOrder ||
                       submittingOrder ||
                       verifyingTableQr ||
@@ -1310,7 +1921,9 @@ export function CheckoutDrawer({
                         ? 'Placing Order...'
                         : effectivePaymentMethod === 'upi_qr'
                           ? 'I Have Paid — Place Order'
-                          : 'Place Order — Pay at Counter'}
+                          : effectivePaymentMethod === 'card'
+                            ? 'Confirm Card Order'
+                            : 'Place Order — Pay at Counter'}
                       <ArrowRight className="w-4 h-4" />
                     </span>
                   </button>

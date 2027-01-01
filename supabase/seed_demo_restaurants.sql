@@ -12,22 +12,27 @@ BEGIN;
 
 -- 1. RESTAURANTS (3 Distinct Multi-Tenant Brands)
 INSERT INTO public.restaurants (
-  id, slug, name, tagline, logo_url, banner_url, primary_color, phone, address,
+  id, slug, subdomain, name, tagline, logo_url, banner_url, primary_color, phone, address,
   is_open, is_active, delivery_fee, packaging_fee, gst_percent, min_order_amount,
+  free_delivery_above, estimated_delivery_mins, serviceable_pincodes,
+  estimated_pickup_mins, allow_scheduled_preorders, preorder_slot_interval_mins, preorder_max_days_ahead, pickup_instructions,
   upi_id, upi_qr_image_url, payment_modes, loyalty_percent, loyalty_enabled,
   google_review_url, opening_time, closing_time, override_hours,
   gstin, fssai_number, receipt_paper_size, receipt_footer_note,
-  require_dine_in_pin, dine_in_pin, created_at
+  require_dine_in_pin, dine_in_pin, dine_in_pay_at_table, dine_in_pay_at_counter, dine_in_service_charge_percent, created_at
 ) VALUES (
-  'rest_spice_route', 'spice-route', 'Spice Route Kitchen', 'Royal North Indian curries, charcoal tandoor & slow-cooked dal', 'https://images.unsplash.com/photo-1514933651103-005eec06c04b?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1552566626-52f8b828add9?auto=format&fit=crop&w=1400&q=80', '#C2410C', '+91 98765 00001', '748, 12th Main Road, Indiranagar, Bengaluru 560038',
+  'rest_spice_route', 'spice-route', 'spice-route', 'Spice Route Kitchen', 'Royal North Indian curries, charcoal tandoor & slow-cooked dal', 'https://images.unsplash.com/photo-1514933651103-005eec06c04b?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1552566626-52f8b828add9?auto=format&fit=crop&w=1400&q=80', '#C2410C', '+91 98765 00001', '748, 12th Main Road, Indiranagar, Bengaluru 560038',
   true, true, 40.00, 25.00, 5.00, 199.00,
+  499.00, 35, '{}'::text[],
+  20, true, 30, 2, 'Collect from the Express Takeaway counter beside the main reception.',
   'demo.spiceroute@upi', '', '{"upi_qr":true,"pay_at_counter":true}'::jsonb, 5.00, true,
   'https://g.page/r/spice-route-kitchen-demo/review', '11:00', '23:30', true,
   '29DEMO0001A1Z5', '11220000000101', '80mm', 'DEMO INVOICE · Thank you for dining at Spice Route Kitchen! Visit again.',
-  false, '4829', now() - interval '45 days'
+  false, '4829', true, true, 0.00, now() - interval '45 days'
 )
 ON CONFLICT (id) DO UPDATE SET
   slug = EXCLUDED.slug,
+  subdomain = EXCLUDED.subdomain,
   name = EXCLUDED.name,
   tagline = EXCLUDED.tagline,
   logo_url = EXCLUDED.logo_url,
@@ -41,6 +46,14 @@ ON CONFLICT (id) DO UPDATE SET
   packaging_fee = EXCLUDED.packaging_fee,
   gst_percent = EXCLUDED.gst_percent,
   min_order_amount = EXCLUDED.min_order_amount,
+  free_delivery_above = EXCLUDED.free_delivery_above,
+  estimated_delivery_mins = EXCLUDED.estimated_delivery_mins,
+  serviceable_pincodes = EXCLUDED.serviceable_pincodes,
+  estimated_pickup_mins = EXCLUDED.estimated_pickup_mins,
+  allow_scheduled_preorders = EXCLUDED.allow_scheduled_preorders,
+  preorder_slot_interval_mins = EXCLUDED.preorder_slot_interval_mins,
+  preorder_max_days_ahead = EXCLUDED.preorder_max_days_ahead,
+  pickup_instructions = EXCLUDED.pickup_instructions,
   upi_id = EXCLUDED.upi_id,
   upi_qr_image_url = EXCLUDED.upi_qr_image_url,
   payment_modes = EXCLUDED.payment_modes,
@@ -55,24 +68,32 @@ ON CONFLICT (id) DO UPDATE SET
   receipt_paper_size = EXCLUDED.receipt_paper_size,
   receipt_footer_note = EXCLUDED.receipt_footer_note,
   require_dine_in_pin = EXCLUDED.require_dine_in_pin,
-  dine_in_pin = EXCLUDED.dine_in_pin;
+  dine_in_pin = EXCLUDED.dine_in_pin,
+  dine_in_pay_at_table = EXCLUDED.dine_in_pay_at_table,
+  dine_in_pay_at_counter = EXCLUDED.dine_in_pay_at_counter,
+  dine_in_service_charge_percent = EXCLUDED.dine_in_service_charge_percent;
 INSERT INTO public.restaurants (
-  id, slug, name, tagline, logo_url, banner_url, primary_color, phone, address,
+  id, slug, subdomain, name, tagline, logo_url, banner_url, primary_color, phone, address,
   is_open, is_active, delivery_fee, packaging_fee, gst_percent, min_order_amount,
+  free_delivery_above, estimated_delivery_mins, serviceable_pincodes,
+  estimated_pickup_mins, allow_scheduled_preorders, preorder_slot_interval_mins, preorder_max_days_ahead, pickup_instructions,
   upi_id, upi_qr_image_url, payment_modes, loyalty_percent, loyalty_enabled,
   google_review_url, opening_time, closing_time, override_hours,
   gstin, fssai_number, receipt_paper_size, receipt_footer_note,
-  require_dine_in_pin, dine_in_pin, created_at
+  require_dine_in_pin, dine_in_pin, dine_in_pay_at_table, dine_in_pay_at_counter, dine_in_service_charge_percent, created_at
 ) VALUES (
-  'rest_brew_crumb', 'brew-and-crumb', 'Brew & Crumb Café', 'Specialty Chikmagalur coffee, artisanal sandwiches & French bakes', 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=1400&q=80', '#92400E', '+91 98765 00002', '14, Chapel Road, Bandra West, Mumbai 400050',
+  'rest_brew_crumb', 'brew-and-crumb', 'brew-and-crumb', 'Brew & Crumb Café', 'Specialty Chikmagalur coffee, artisanal sandwiches & French bakes', 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=1400&q=80', '#92400E', '+91 98765 00002', '14, Chapel Road, Bandra West, Mumbai 400050',
   true, true, 35.00, 20.00, 5.00, 150.00,
+  399.00, 30, '{}'::text[],
+  15, true, 15, 1, 'Show your PK-XXXX code at the Espresso Bar pickup ledge.',
   'demo.brewandcrumb@upi', '', '{"upi_qr":true,"pay_at_counter":true}'::jsonb, 5.00, true,
   'https://g.page/r/brew-and-crumb-demo/review', '08:30', '22:30', true,
   '27DEMO0002B1Z2', '11520000000202', '80mm', 'DEMO INVOICE · Freshly roasted daily. Sip slow & visit again!',
-  false, '7315', now() - interval '35 days'
+  false, '7315', true, true, 0.00, now() - interval '35 days'
 )
 ON CONFLICT (id) DO UPDATE SET
   slug = EXCLUDED.slug,
+  subdomain = EXCLUDED.subdomain,
   name = EXCLUDED.name,
   tagline = EXCLUDED.tagline,
   logo_url = EXCLUDED.logo_url,
@@ -86,6 +107,14 @@ ON CONFLICT (id) DO UPDATE SET
   packaging_fee = EXCLUDED.packaging_fee,
   gst_percent = EXCLUDED.gst_percent,
   min_order_amount = EXCLUDED.min_order_amount,
+  free_delivery_above = EXCLUDED.free_delivery_above,
+  estimated_delivery_mins = EXCLUDED.estimated_delivery_mins,
+  serviceable_pincodes = EXCLUDED.serviceable_pincodes,
+  estimated_pickup_mins = EXCLUDED.estimated_pickup_mins,
+  allow_scheduled_preorders = EXCLUDED.allow_scheduled_preorders,
+  preorder_slot_interval_mins = EXCLUDED.preorder_slot_interval_mins,
+  preorder_max_days_ahead = EXCLUDED.preorder_max_days_ahead,
+  pickup_instructions = EXCLUDED.pickup_instructions,
   upi_id = EXCLUDED.upi_id,
   upi_qr_image_url = EXCLUDED.upi_qr_image_url,
   payment_modes = EXCLUDED.payment_modes,
@@ -100,24 +129,32 @@ ON CONFLICT (id) DO UPDATE SET
   receipt_paper_size = EXCLUDED.receipt_paper_size,
   receipt_footer_note = EXCLUDED.receipt_footer_note,
   require_dine_in_pin = EXCLUDED.require_dine_in_pin,
-  dine_in_pin = EXCLUDED.dine_in_pin;
+  dine_in_pin = EXCLUDED.dine_in_pin,
+  dine_in_pay_at_table = EXCLUDED.dine_in_pay_at_table,
+  dine_in_pay_at_counter = EXCLUDED.dine_in_pay_at_counter,
+  dine_in_service_charge_percent = EXCLUDED.dine_in_service_charge_percent;
 INSERT INTO public.restaurants (
-  id, slug, name, tagline, logo_url, banner_url, primary_color, phone, address,
+  id, slug, subdomain, name, tagline, logo_url, banner_url, primary_color, phone, address,
   is_open, is_active, delivery_fee, packaging_fee, gst_percent, min_order_amount,
+  free_delivery_above, estimated_delivery_mins, serviceable_pincodes,
+  estimated_pickup_mins, allow_scheduled_preorders, preorder_slot_interval_mins, preorder_max_days_ahead, pickup_instructions,
   upi_id, upi_qr_image_url, payment_modes, loyalty_percent, loyalty_enabled,
   google_review_url, opening_time, closing_time, override_hours,
   gstin, fssai_number, receipt_paper_size, receipt_footer_note,
-  require_dine_in_pin, dine_in_pin, created_at
+  require_dine_in_pin, dine_in_pin, dine_in_pay_at_table, dine_in_pay_at_counter, dine_in_service_charge_percent, created_at
 ) VALUES (
-  'rest_nizams_biryani', 'nizams-biryani', 'Nizam''s Royal Biryani', 'Kachchi dum biryani sealed in copper handis & charcoal kebabs', 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1400&q=80', '#065F46', '+91 98765 00003', 'Plot 21, Road No. 12, Banjara Hills, Hyderabad 500034',
+  'rest_nizams_biryani', 'nizams-biryani', 'nizams-biryani', 'Nizam''s Royal Biryani', 'Kachchi dum biryani sealed in copper handis & charcoal kebabs', 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=400&q=80', 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1400&q=80', '#065F46', '+91 98765 00003', 'Plot 21, Road No. 12, Banjara Hills, Hyderabad 500034',
   true, true, 40.00, 30.00, 5.00, 249.00,
+  599.00, 40, '{}'::text[],
+  25, true, 30, 3, 'Sealed handis are ready at the Valet Pickup Window.',
   'demo.nizamsbiryani@upi', '', '{"upi_qr":true,"pay_at_counter":true}'::jsonb, 5.00, true,
   'https://g.page/r/nizams-royal-biryani-demo/review', '12:00', '23:59', true,
   '36DEMO0003C1Z9', '13620000000303', '80mm', 'DEMO INVOICE · Royal Hyderabadi flavours crafted fresh per handi.',
-  false, '5942', now() - interval '30 days'
+  false, '5942', true, true, 0.00, now() - interval '30 days'
 )
 ON CONFLICT (id) DO UPDATE SET
   slug = EXCLUDED.slug,
+  subdomain = EXCLUDED.subdomain,
   name = EXCLUDED.name,
   tagline = EXCLUDED.tagline,
   logo_url = EXCLUDED.logo_url,
@@ -131,6 +168,14 @@ ON CONFLICT (id) DO UPDATE SET
   packaging_fee = EXCLUDED.packaging_fee,
   gst_percent = EXCLUDED.gst_percent,
   min_order_amount = EXCLUDED.min_order_amount,
+  free_delivery_above = EXCLUDED.free_delivery_above,
+  estimated_delivery_mins = EXCLUDED.estimated_delivery_mins,
+  serviceable_pincodes = EXCLUDED.serviceable_pincodes,
+  estimated_pickup_mins = EXCLUDED.estimated_pickup_mins,
+  allow_scheduled_preorders = EXCLUDED.allow_scheduled_preorders,
+  preorder_slot_interval_mins = EXCLUDED.preorder_slot_interval_mins,
+  preorder_max_days_ahead = EXCLUDED.preorder_max_days_ahead,
+  pickup_instructions = EXCLUDED.pickup_instructions,
   upi_id = EXCLUDED.upi_id,
   upi_qr_image_url = EXCLUDED.upi_qr_image_url,
   payment_modes = EXCLUDED.payment_modes,
@@ -145,7 +190,10 @@ ON CONFLICT (id) DO UPDATE SET
   receipt_paper_size = EXCLUDED.receipt_paper_size,
   receipt_footer_note = EXCLUDED.receipt_footer_note,
   require_dine_in_pin = EXCLUDED.require_dine_in_pin,
-  dine_in_pin = EXCLUDED.dine_in_pin;
+  dine_in_pin = EXCLUDED.dine_in_pin,
+  dine_in_pay_at_table = EXCLUDED.dine_in_pay_at_table,
+  dine_in_pay_at_counter = EXCLUDED.dine_in_pay_at_counter,
+  dine_in_service_charge_percent = EXCLUDED.dine_in_service_charge_percent;
 
 -- 2. CATEGORIES (16 across 3 restaurants)
 INSERT INTO public.categories (id, restaurant_id, name, sort_order, created_at)
@@ -2714,5 +2762,233 @@ ON CONFLICT (id) DO UPDATE SET
   rating = EXCLUDED.rating,
   comment = EXCLUDED.comment,
   created_at = EXCLUDED.created_at;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Module #10: Smart Dynamic Menu metadata (dietary_tags, allergens, spice_level) + 6 Combos
+-- ─────────────────────────────────────────────────────────────────────
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'medium' WHERE id = 'item_sr_paneer_tikka';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['dairy','nuts','soy']::text[], spice_level = 'mild' WHERE id = 'item_sr_malai_chaap';
+UPDATE public.menu_items SET dietary_tags = ARRAY['non_veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'medium' WHERE id = 'item_sr_chicken_tikka';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy','nuts']::text[], spice_level = 'mild' WHERE id = 'item_sr_paneer_bm';
+UPDATE public.menu_items SET dietary_tags = ARRAY['non_veg','gluten_free']::text[], allergens = ARRAY['dairy','nuts']::text[], spice_level = 'mild' WHERE id = 'item_sr_butter_chicken';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'spicy' WHERE id = 'item_sr_kadhai_paneer';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'mild' WHERE id = 'item_sr_dal_makhani';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'none' WHERE id = 'item_sr_jeera_rice';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy']::text[], spice_level = 'none' WHERE id = 'item_sr_butter_naan';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy']::text[], spice_level = 'none' WHERE id = 'item_sr_garlic_naan';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','vegan','jain']::text[], allergens = ARRAY['gluten']::text[], spice_level = 'none' WHERE id = 'item_sr_tandoori_roti';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain']::text[], allergens = ARRAY['gluten','dairy']::text[], spice_level = 'none' WHERE id = 'item_sr_laccha_paratha';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy','nuts']::text[], spice_level = 'none' WHERE id = 'item_sr_mango_lassi';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'mild' WHERE id = 'item_sr_masala_chaas';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain']::text[], allergens = ARRAY['dairy','gluten','nuts']::text[], spice_level = 'none' WHERE id = 'item_sr_gulab_jamun';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy','nuts']::text[], spice_level = 'none' WHERE id = 'item_sr_rasmalai';
+
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'none' WHERE id = 'item_bc_cappuccino';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','gluten_free']::text[], allergens = ARRAY['dairy','nuts']::text[], spice_level = 'none' WHERE id = 'item_bc_hazelnut_latte';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','vegan','gluten_free']::text[], allergens = ARRAY[]::text[], spice_level = 'none' WHERE id = 'item_bc_espresso_tonic';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','vegan','jain','gluten_free']::text[], allergens = ARRAY[]::text[], spice_level = 'none' WHERE id = 'item_bc_iced_americano';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'none' WHERE id = 'item_bc_cold_coffee';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['dairy','gluten','soy']::text[], spice_level = 'none' WHERE id = 'item_bc_choco_shake';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy']::text[], spice_level = 'medium' WHERE id = 'item_bc_bombay_sandwich';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy','sesame']::text[], spice_level = 'medium' WHERE id = 'item_bc_paneer_burger';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy']::text[], spice_level = 'mild' WHERE id = 'item_bc_alfredo';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','vegan']::text[], allergens = ARRAY['gluten']::text[], spice_level = 'spicy' WHERE id = 'item_bc_arrabbiata';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy']::text[], spice_level = 'mild' WHERE id = 'item_bc_garlic_bread';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','vegan','gluten_free']::text[], allergens = ARRAY[]::text[], spice_level = 'spicy' WHERE id = 'item_bc_peri_fries';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy']::text[], spice_level = 'none' WHERE id = 'item_bc_croissant';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy','nuts']::text[], spice_level = 'none' WHERE id = 'item_bc_brownie';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['gluten','dairy','soy']::text[], spice_level = 'none' WHERE id = 'item_bc_biscoff_cheesecake';
+
+UPDATE public.menu_items SET dietary_tags = ARRAY['non_veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'medium' WHERE id = 'item_nb_chicken_dum';
+UPDATE public.menu_items SET dietary_tags = ARRAY['non_veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'medium' WHERE id = 'item_nb_mutton_dum';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'medium' WHERE id = 'item_nb_subz_dum';
+UPDATE public.menu_items SET dietary_tags = ARRAY['egg','gluten_free']::text[], allergens = ARRAY['egg','dairy']::text[], spice_level = 'medium' WHERE id = 'item_nb_egg_dum';
+UPDATE public.menu_items SET dietary_tags = ARRAY['non_veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'spicy' WHERE id = 'item_nb_fry_piece';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'medium' WHERE id = 'item_nb_paneer_biryani';
+UPDATE public.menu_items SET dietary_tags = ARRAY['non_veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'medium' WHERE id = 'item_nb_chicken_handi';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'medium' WHERE id = 'item_nb_veg_handi';
+UPDATE public.menu_items SET dietary_tags = ARRAY['non_veg']::text[], allergens = ARRAY['egg','dairy','gluten']::text[], spice_level = 'spicy' WHERE id = 'item_nb_chicken_65';
+UPDATE public.menu_items SET dietary_tags = ARRAY['non_veg']::text[], allergens = ARRAY['nuts','dairy','gluten']::text[], spice_level = 'medium' WHERE id = 'item_nb_galouti';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['dairy','gluten']::text[], spice_level = 'spicy' WHERE id = 'item_nb_paneer_65';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','vegan','gluten_free']::text[], allergens = ARRAY['nuts','sesame']::text[], spice_level = 'medium' WHERE id = 'item_nb_salan';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy']::text[], spice_level = 'none' WHERE id = 'item_nb_raita';
+UPDATE public.menu_items SET dietary_tags = ARRAY['egg','gluten_free']::text[], allergens = ARRAY['egg']::text[], spice_level = 'medium' WHERE id = 'item_nb_masala_eggs';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg','jain','gluten_free']::text[], allergens = ARRAY['dairy','nuts']::text[], spice_level = 'none' WHERE id = 'item_nb_rose_lassi';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['dairy','gluten','nuts']::text[], spice_level = 'none' WHERE id = 'item_nb_shahi_tukda';
+UPDATE public.menu_items SET dietary_tags = ARRAY['veg']::text[], allergens = ARRAY['dairy','gluten','nuts']::text[], spice_level = 'none' WHERE id = 'item_nb_double_meetha';
+
+INSERT INTO public.menu_items (
+  id, restaurant_id, category_id, name, description, price, compare_at_price, image_url,
+  is_veg, in_stock, is_combo, dietary_tags, allergens, spice_level, combo_items, variants, addons, created_at
+) VALUES
+(
+  'item_sr_combo_paneer_thali', 'rest_spice_route', 'cat_sr_curries',
+  'Royal Paneer Thali Combo',
+  'Complete vegetarian feast pairing Paneer Butter Masala with Garlic Naan and chilled Kesar Mango Lassi.',
+  399.00, 493.00, 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?auto=format&fit=crop&w=800&q=80',
+  true, true, true, ARRAY['veg']::text[], ARRAY['dairy','gluten','nuts']::text[], 'mild',
+  '[{"menuItemId":"item_sr_paneer_bm","name":"Paneer Butter Masala","quantity":1},{"menuItemId":"item_sr_garlic_naan","name":"Garlic Butter Naan","quantity":1},{"menuItemId":"item_sr_mango_lassi","name":"Kesar Mango Lassi","quantity":1}]'::jsonb,
+  '[]'::jsonb, '[]'::jsonb, now() - interval '20 days'
+),
+(
+  'item_sr_combo_tandoori_duo', 'rest_spice_route', 'cat_sr_starters',
+  'Tandoori Dinner For Two',
+  'Smoky Chicken Tikka paired with creamy Butter Chicken and 2 Tandoori Rotis — ideal for sharing.',
+  599.00, 750.00, 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?auto=format&fit=crop&w=800&q=80',
+  false, true, true, ARRAY['non_veg']::text[], ARRAY['dairy','gluten','nuts']::text[], 'medium',
+  '[{"menuItemId":"item_sr_chicken_tikka","name":"Chicken Tikka","quantity":1},{"menuItemId":"item_sr_butter_chicken","name":"Butter Chicken","quantity":1},{"menuItemId":"item_sr_tandoori_roti","name":"Tandoori Roti","quantity":2}]'::jsonb,
+  '[]'::jsonb, '[]'::jsonb, now() - interval '20 days'
+),
+(
+  'item_bc_combo_morning', 'rest_brew_crumb', 'cat_bc_hot_coffee',
+  'Morning Brew & Bake Combo',
+  'Double-shot Classic Cappuccino with a warm flaky French Butter Croissant at café-bundle savings.',
+  299.00, 360.00, 'https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&w=800&q=80',
+  true, true, true, ARRAY['veg']::text[], ARRAY['dairy','gluten']::text[], 'none',
+  '[{"menuItemId":"item_bc_cappuccino","name":"Classic Cappuccino","quantity":1},{"menuItemId":"item_bc_croissant","name":"Butter Croissant","quantity":1}]'::jsonb,
+  '[]'::jsonb, '[]'::jsonb, now() - interval '20 days'
+),
+(
+  'item_bc_combo_pasta_duo', 'rest_brew_crumb', 'cat_bc_pasta',
+  'Italian Cafe Lunch Combo',
+  'Fiery Penne Arrabbiata paired with crispy Peri-Peri Fries and a chilled Iced Americano.',
+  449.00, 545.00, 'https://images.unsplash.com/photo-1621996346565-e3dbc646d9a9?auto=format&fit=crop&w=800&q=80',
+  true, true, true, ARRAY['veg','vegan']::text[], ARRAY['gluten']::text[], 'spicy',
+  '[{"menuItemId":"item_bc_arrabbiata","name":"Penne Arrabbiata","quantity":1},{"menuItemId":"item_bc_peri_fries","name":"Peri-Peri Fries","quantity":1},{"menuItemId":"item_bc_iced_americano","name":"Iced Americano","quantity":1}]'::jsonb,
+  '[]'::jsonb, '[]'::jsonb, now() - interval '20 days'
+),
+(
+  'item_nb_combo_meal_box', 'rest_nizams_biryani', 'cat_nb_dum',
+  'Nizam Solo Biryani Box',
+  'Single-serve Hyderabadi Chicken Dum Biryani with Mirchi Ka Salan, Burhani Raita, and Rose Lassi.',
+  399.00, 495.00, 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=800&q=80',
+  false, true, true, ARRAY['non_veg','gluten_free']::text[], ARRAY['dairy','nuts','sesame']::text[], 'medium',
+  '[{"menuItemId":"item_nb_chicken_dum","name":"Chicken Dum Biryani","quantity":1},{"menuItemId":"item_nb_salan","name":"Mirchi Ka Salan","quantity":1},{"menuItemId":"item_nb_raita","name":"Burhani Raita","quantity":1},{"menuItemId":"item_nb_rose_lassi","name":"Rose Lassi","quantity":1}]'::jsonb,
+  '[]'::jsonb, '[]'::jsonb, now() - interval '20 days'
+),
+(
+  'item_nb_combo_family_handi', 'rest_nizams_biryani', 'cat_nb_handi',
+  'Royal Family Handi Feast',
+  'Sealed Chicken Handi Biryani served with crispy Chicken 65 and warm Shahi Tukda for the table.',
+  999.00, 1215.00, 'https://images.unsplash.com/photo-1633945274405-b6c8069047b0?auto=format&fit=crop&w=800&q=80',
+  false, true, true, ARRAY['non_veg']::text[], ARRAY['dairy','gluten','nuts','egg']::text[], 'spicy',
+  '[{"menuItemId":"item_nb_chicken_handi","name":"Chicken Handi Biryani","quantity":1},{"menuItemId":"item_nb_chicken_65","name":"Chicken 65","quantity":1},{"menuItemId":"item_nb_shahi_tukda","name":"Shahi Tukda","quantity":2}]'::jsonb,
+  '[]'::jsonb, '[]'::jsonb, now() - interval '20 days'
+)
+ON CONFLICT (id) DO UPDATE SET
+  price = EXCLUDED.price,
+  compare_at_price = EXCLUDED.compare_at_price,
+  is_combo = EXCLUDED.is_combo,
+  dietary_tags = EXCLUDED.dietary_tags,
+  allergens = EXCLUDED.allergens,
+  spice_level = EXCLUDED.spice_level,
+  combo_items = EXCLUDED.combo_items;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Module #12: Live Order Tracking & Rider GPS Map Demo Seed Data
+-- ─────────────────────────────────────────────────────────────────────
+UPDATE public.restaurants SET latitude = 12.971891, longitude = 77.641154 WHERE id = 'rest_spice_route';
+UPDATE public.restaurants SET latitude = 19.054420, longitude = 72.828640 WHERE id = 'rest_brew_crumb';
+UPDATE public.restaurants SET latitude = 17.412627, longitude = 78.448236 WHERE id = 'rest_nizams_biryani';
+
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, delivery_address, delivery_landmark, delivery_pincode,
+  order_type, items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  status, payment_method, payment_status, upi_ref, public_bill_token,
+  rider_name, rider_phone, rider_lat, rider_lng, rider_heading, rider_location_updated_at,
+  delivery_lat, delivery_lng, eta_minutes, tracking_events, created_at
+) VALUES
+(
+  'ORD-1199', 'rest_spice_route', 'Ananya Rao', '9876501199',
+  '18, 4th Cross, Domlur Layout, Bengaluru 560071', 'Near Domlur Flyover Park', '560071',
+  'delivery',
+  '[{"menuItemId":"item_sr_paneer_tikka","name":"Paneer Tikka","price":265,"qty":1,"isVeg":true},{"menuItemId":"item_sr_garlic_naan","name":"Garlic Butter Naan","price":69,"qty":2,"isVeg":true}]'::jsonb,
+  403.00, 40.00, 25.00, 23.40, 491.40,
+  'out_for_delivery', 'upi_qr', 'paid', '774102', 'a1b2c3d4e5f60718293a4b5c6d7e8f91',
+  'Rohan Verma', '9820112233', 12.965277, 77.639895, 190.75, now() - interval '1 minute',
+  12.959172, 77.638732, 4,
+  '[{"status":"pending","label":"Pending","timestamp":"2026-12-31T06:00:00Z"},{"status":"out_for_delivery","label":"Out for Delivery","timestamp":"2026-12-31T06:20:00Z","note":"Assigned to Rohan Verma"}]'::jsonb,
+  now() - interval '28 minutes'
+),
+(
+  'ORD-2199', 'rest_brew_crumb', 'Meher Kapoor', '9876502199',
+  '204 Sea Breeze, Pali Hill, Bandra West, Mumbai 400050', 'Opposite Pali Naka', '400050',
+  'delivery',
+  '[{"menuItemId":"item_bc_paneer_burger","name":"Crispy Paneer Burger","price":235,"qty":1,"isVeg":true},{"menuItemId":"item_bc_iced_latte","name":"Iced Caramel Latte","price":215,"qty":1,"isVeg":true}]'::jsonb,
+  450.00, 0.00, 20.00, 23.50, 493.50,
+  'out_for_delivery', 'upi_qr', 'paid', '883219', 'b2c3d4e5f60718293a4b5c6d7e8f9202',
+  'Imran Shaikh', '9820445566', 19.059885, 72.826823, 342.50, now() - interval '1 minute',
+  19.066840, 72.824510, 3,
+  '[{"status":"pending","label":"Pending","timestamp":"2026-12-31T06:05:00Z"},{"status":"out_for_delivery","label":"Out for Delivery","timestamp":"2026-12-31T06:22:00Z","note":"Assigned to Imran Shaikh"}]'::jsonb,
+  now() - interval '22 minutes'
+),
+(
+  'ORD-3199', 'rest_nizams_biryani', 'Siddharth Nair', '9876503199',
+  '12B Crest Villas, Road 36, Jubilee Hills, Hyderabad 500033', 'Near Jubilee Checkpost', '500033',
+  'delivery',
+  '[{"menuItemId":"item_nb_chicken_dum","name":"Chicken Dum Biryani","price":349,"qty":2,"isVeg":false},{"menuItemId":"item_nb_salan","name":"Mirchi ka Salan","price":99,"qty":1,"isVeg":true}]'::jsonb,
+  797.00, 0.00, 30.00, 41.35, 868.35,
+  'out_for_delivery', 'upi_qr', 'paid', '991408', 'c3d4e5f60718293a4b5c6d7e8f930303',
+  'Vikram Reddy', '9849077889', 17.424197, 78.423566, 296.20, now() - interval '1 minute',
+  17.431910, 78.407120, 5,
+  '[{"status":"pending","label":"Pending","timestamp":"2026-12-31T05:55:00Z"},{"status":"out_for_delivery","label":"Out for Delivery","timestamp":"2026-12-31T06:18:00Z","note":"Assigned to Vikram Reddy"}]'::jsonb,
+  now() - interval '34 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  rider_name = EXCLUDED.rider_name,
+  rider_phone = EXCLUDED.rider_phone,
+  rider_lat = EXCLUDED.rider_lat,
+  rider_lng = EXCLUDED.rider_lng,
+  rider_heading = EXCLUDED.rider_heading,
+  rider_location_updated_at = EXCLUDED.rider_location_updated_at,
+  delivery_lat = EXCLUDED.delivery_lat,
+  delivery_lng = EXCLUDED.delivery_lng,
+  eta_minutes = EXCLUDED.eta_minutes,
+  tracking_events = EXCLUDED.tracking_events;
+
+-- Module #13: Multi-Mode Payments & Table Bill-Splitting demo seeds
+UPDATE public.restaurants
+SET
+  payment_modes = '{"upi_qr": true, "pay_at_counter": true, "card": true, "cod": true}'::jsonb,
+  allow_bill_split = true,
+  max_bill_splits = 8,
+  payment_gateway_provider = 'demo_card'
+WHERE id IN ('rest_spice_route', 'rest_brew_crumb', 'rest_nizams_biryani');
+
+INSERT INTO public.orders (
+  id, restaurant_id, customer_name, customer_phone, order_type, table_number, pickup_code,
+  items, subtotal, delivery_fee, packaging_fee, gst_amount, grand_total,
+  status, payment_method, payment_status, public_bill_token, created_at
+) VALUES
+(
+  'ORD-1205', 'rest_spice_route', 'Table T4 Group', '9876501205', 'dine_in', 'T4', '',
+  '[{"menuItemId":"item_sr_paneer","name":"Paneer Butter Masala","price":320,"qty":2,"isVeg":true},{"menuItemId":"item_sr_butter_chicken","name":"Butter Chicken","price":380,"qty":1,"isVeg":false},{"menuItemId":"item_sr_naan","name":"Butter Naan","price":60,"qty":3,"isVeg":true}]'::jsonb,
+  1200.00, 0.00, 0.00, 60.00, 1260.00,
+  'ready', 'upi_qr', 'pending_verification', 'd4e5f60718293a4b5c6d7e8f94040404', now() - interval '42 minutes'
+),
+(
+  'ORD-2205', 'rest_brew_crumb', 'Neha Kulkarni', '9820102205', 'pickup', null, 'PK-2205',
+  '[{"menuItemId":"item_bc_spanish_latte","name":"Spanish Iced Latte","price":240,"qty":2,"isVeg":true},{"menuItemId":"item_bc_avo_toast","name":"Sourdough Avocado Toast","price":300,"qty":1,"isVeg":true}]'::jsonb,
+  780.00, 0.00, 20.00, 40.00, 840.00,
+  'delivered', 'counter_cash', 'paid', 'e5f60718293a4b5c6d7e8f9505050505', now() - interval '58 minutes'
+)
+ON CONFLICT (id) DO UPDATE SET
+  payment_status = EXCLUDED.payment_status,
+  grand_total = EXCLUDED.grand_total;
+
+INSERT INTO public.order_payment_splits (
+  id, order_id, restaurant_id, split_mode, label, payment_method, amount,
+  assigned_items, status, transaction_ref, paid_at, created_at
+) VALUES
+  ('split_1205_1', 'ORD-1205', 'rest_spice_route', 'equal', 'Guest 1', 'upi_qr', 420.00, '[]'::jsonb, 'paid', 'UTR120501', now() - interval '12 minutes', now() - interval '40 minutes'),
+  ('split_1205_2', 'ORD-1205', 'rest_spice_route', 'equal', 'Guest 2', 'card', 420.00, '[]'::jsonb, 'paid', 'CARD120502', now() - interval '8 minutes', now() - interval '40 minutes'),
+  ('split_1205_3', 'ORD-1205', 'rest_spice_route', 'equal', 'Guest 3', 'upi_qr', 420.00, '[]'::jsonb, 'pending', '', null, now() - interval '40 minutes'),
+  ('split_2205_1', 'ORD-2205', 'rest_brew_crumb', 'mixed_tender', 'Cash Tender', 'cash', 500.00, '[]'::jsonb, 'paid', 'CASH-POS-2205', now() - interval '55 minutes', now() - interval '58 minutes'),
+  ('split_2205_2', 'ORD-2205', 'rest_brew_crumb', 'mixed_tender', 'UPI Share', 'upi_qr', 340.00, '[]'::jsonb, 'paid', 'UPI220599', now() - interval '54 minutes', now() - interval '58 minutes')
+ON CONFLICT (id) DO UPDATE SET
+  status = EXCLUDED.status,
+  amount = EXCLUDED.amount,
+  transaction_ref = EXCLUDED.transaction_ref,
+  paid_at = EXCLUDED.paid_at;
 
 COMMIT;

@@ -23,12 +23,38 @@ import {
   validateAndCalculateCoupon,
 } from '@/src/lib/growth';
 import {
+  applyFeatureOverridesPatch,
+  findMissingParentDependencies,
+  findSoftDisabledChildren,
+  getFeatureDefinition,
+  getRequiredAncestors,
+  normalizePlanTier,
+  overridesArrayToMap,
+  resolveEffectiveFeature,
+  type FeatureKey,
+} from '@/src/lib/featureFlags';
+import {
+  normalizeAllergens,
+  normalizeComboItems,
+  normalizeCompareAtPrice,
+  normalizeDietaryTags,
+  normalizeSpiceLevel,
+} from '@/src/lib/dynamicMenu';
+import {
+  validateCustomDomain,
+  validateSubdomain,
+} from '@/src/lib/tenantRouting';
+import {
   generateDineInPin,
   generatePublicBillToken,
   generateSecureTableToken,
   isValidDineInPin,
   maskPhoneNumber,
+  normalizeServiceablePincodes,
   sanitizeCustomerName,
+  sanitizeDeliveryInstructions,
+  sanitizeDeliveryLandmark,
+  sanitizeDeliveryPincode,
   sanitizeDineInPin,
   sanitizeFeedbackComment,
   sanitizeIndianPhone,
@@ -52,6 +78,7 @@ import {
   mapRestaurantFromRow,
   mapRestaurantPatchToRow,
   mapRestaurantTableFromRow,
+  mapTenantFeatureOverrideFromRow,
   type CategoryRow,
   type CouponRow,
   type CustomerFeedbackRow,
@@ -60,8 +87,39 @@ import {
   type RestaurantRow,
   type RestaurantTableRow,
   type StaffRow,
+  type TenantFeatureOverrideRow,
 } from '@/src/lib/supabaseMappers';
+import {
+  auditActionForBillingStatus,
+  BILLING_SUSPENDED_MESSAGE,
+  normalizeBillingStatus,
+} from '@/src/lib/impersonation';
+import {
+  generatePickupCode,
+  isValidPickupCode,
+  normalizeEstimatedPickupMins,
+  normalizePreorderMaxDaysAhead,
+  normalizeSlotInterval,
+  sanitizePickupInstructions,
+  validateScheduledPickupSlot,
+} from '@/src/lib/pickupSlots';
+import {
+  applyTrackingPatchToOrder,
+  deriveDefaultDestinationCoords,
+  normalizeTrackingEvents,
+  parseOptionalCoord,
+  setLocalOrderTrackingOverride,
+  type OrderTrackingPatch,
+  type PublicTrackingPayload,
+} from '@/src/lib/orderTracking';
+import {
+  buildOrderPaymentSplits,
+  normalizeGatewayProvider,
+  normalizeMaxBillSplits,
+  summarizeOrderSplits,
+} from '@/src/lib/paymentSplits';
 import type {
+  BillingStatus,
   BulkMenuImportItem,
   CartByRestaurant,
   CartItem,
@@ -76,14 +134,21 @@ import type {
   MenuItemVariant,
   Order,
   OrderItem,
+  OrderPaymentSplit,
+  OrderSplitSummary,
   OrderStatus,
   OrderType,
   PaymentMethod,
   PaymentStatus,
+  PlanTier,
   PlatformData,
   Restaurant,
   RestaurantTable,
+  SplitMode,
+  SplitPaymentMethod,
   StaffMembership,
+  SuperAdminAuditLog,
+  TenantFeatureOverride,
 } from '@/src/types';
 
 const DATA_STORAGE_KEY = 'thalidesk_v1_data';
@@ -122,6 +187,43 @@ function migratePlatformData(raw: PlatformData): PlatformData {
     const seedFallback = seedRestaurants.get(r.id);
     return {
       ...r,
+      latitude:
+        parseOptionalCoord(r.latitude, -90, 90) ??
+        seedFallback?.latitude ??
+        undefined,
+      longitude:
+        parseOptionalCoord(r.longitude, -180, 180) ??
+        seedFallback?.longitude ??
+        undefined,
+      freeDeliveryAbove:
+        typeof r.freeDeliveryAbove === 'number' && Number.isFinite(r.freeDeliveryAbove)
+          ? Math.max(0, roundCurrency(r.freeDeliveryAbove))
+          : seedFallback?.freeDeliveryAbove ?? 0,
+      estimatedDeliveryMins:
+        typeof r.estimatedDeliveryMins === 'number' &&
+        Number.isFinite(r.estimatedDeliveryMins)
+          ? Math.min(180, Math.max(5, Math.round(r.estimatedDeliveryMins)))
+          : seedFallback?.estimatedDeliveryMins ?? 35,
+      serviceablePincodes: Array.isArray(r.serviceablePincodes)
+        ? normalizeServiceablePincodes(r.serviceablePincodes)
+        : seedFallback?.serviceablePincodes ?? [],
+      estimatedPickupMins: normalizeEstimatedPickupMins(
+        r.estimatedPickupMins ?? seedFallback?.estimatedPickupMins
+      ),
+      allowScheduledPreorders:
+        typeof r.allowScheduledPreorders === 'boolean'
+          ? r.allowScheduledPreorders
+          : seedFallback?.allowScheduledPreorders ?? true,
+      preorderSlotIntervalMins: normalizeSlotInterval(
+        r.preorderSlotIntervalMins ?? seedFallback?.preorderSlotIntervalMins
+      ),
+      preorderMaxDaysAhead: normalizePreorderMaxDaysAhead(
+        r.preorderMaxDaysAhead ?? seedFallback?.preorderMaxDaysAhead
+      ),
+      pickupInstructions:
+        typeof r.pickupInstructions === 'string'
+          ? sanitizePickupInstructions(r.pickupInstructions)
+          : seedFallback?.pickupInstructions ?? '',
       upiId:
         typeof r.upiId === 'string'
           ? r.upiId
@@ -129,6 +231,16 @@ function migratePlatformData(raw: PlatformData): PlatformData {
       upiQrImageUrl:
         typeof r.upiQrImageUrl === 'string' ? r.upiQrImageUrl : '',
       paymentModes: normalizePaymentModes(r.paymentModes),
+      allowBillSplit:
+        typeof r.allowBillSplit === 'boolean'
+          ? r.allowBillSplit
+          : seedFallback?.allowBillSplit ?? true,
+      maxBillSplits: normalizeMaxBillSplits(
+        r.maxBillSplits ?? seedFallback?.maxBillSplits
+      ),
+      paymentGatewayProvider: normalizeGatewayProvider(
+        r.paymentGatewayProvider ?? seedFallback?.paymentGatewayProvider
+      ),
       loyaltyPercent:
         typeof r.loyaltyPercent === 'number' && Number.isFinite(r.loyaltyPercent)
           ? r.loyaltyPercent
@@ -174,10 +286,54 @@ function migratePlatformData(raw: PlatformData): PlatformData {
         typeof r.dineInPin === 'string' && isValidDineInPin(r.dineInPin)
           ? r.dineInPin
           : seedFallback?.dineInPin ?? '4829',
+      dineInPayAtTable:
+        typeof r.dineInPayAtTable === 'boolean'
+          ? r.dineInPayAtTable
+          : seedFallback?.dineInPayAtTable ?? true,
+      dineInPayAtCounter:
+        typeof r.dineInPayAtCounter === 'boolean'
+          ? r.dineInPayAtCounter
+          : seedFallback?.dineInPayAtCounter ?? true,
+      dineInServiceChargePercent:
+        typeof r.dineInServiceChargePercent === 'number' &&
+        Number.isFinite(r.dineInServiceChargePercent)
+          ? Math.min(15, Math.max(0, roundCurrency(r.dineInServiceChargePercent)))
+          : seedFallback?.dineInServiceChargePercent ?? 0,
+      planTier: normalizePlanTier(r.planTier, seedFallback?.planTier ?? 'growth'),
+      billingStatus: normalizeBillingStatus(
+        r.billingStatus,
+        seedFallback?.billingStatus ?? 'active'
+      ),
+      suspendedReason:
+        typeof r.suspendedReason === 'string'
+          ? r.suspendedReason
+          : seedFallback?.suspendedReason ?? '',
+      suspendedAt:
+        typeof r.suspendedAt === 'string' || r.suspendedAt === null
+          ? r.suspendedAt
+          : seedFallback?.suspendedAt ?? null,
+      suspendedBy:
+        typeof r.suspendedBy === 'string'
+          ? r.suspendedBy
+          : seedFallback?.suspendedBy ?? '',
+      subdomain: (() => {
+        if (typeof r.subdomain === 'string') {
+          const check = validateSubdomain(r.subdomain);
+          return check.valid && check.normalized ? check.normalized : undefined;
+        }
+        return seedFallback?.subdomain;
+      })(),
+      customDomain: (() => {
+        if (typeof r.customDomain === 'string') {
+          const check = validateCustomDomain(r.customDomain);
+          return check.valid && check.normalized ? check.normalized : undefined;
+        }
+        return seedFallback?.customDomain;
+      })(),
     };
   });
 
-  // Backfill demo dish variants/addons if an older localStorage snapshot lacked them
+  // Backfill demo dish variants/addons and Module #10 dynamic menu metadata safely
   const menuItems: MenuItem[] = raw.menuItems.map((m) => {
     const seedItem = seedItems.get(m.id);
     return {
@@ -190,12 +346,38 @@ function migratePlatformData(raw: PlatformData): PlatformData {
         Array.isArray(m.addons)
           ? m.addons
           : seedItem?.addons,
+      dietaryTags:
+        Array.isArray(m.dietaryTags)
+          ? normalizeDietaryTags(m.dietaryTags)
+          : seedItem?.dietaryTags ?? (m.isVeg ? ['veg'] : ['non_veg']),
+      allergens:
+        Array.isArray(m.allergens)
+          ? normalizeAllergens(m.allergens)
+          : seedItem?.allergens ?? [],
+      spiceLevel:
+        m.spiceLevel !== undefined
+          ? normalizeSpiceLevel(m.spiceLevel)
+          : seedItem?.spiceLevel ?? 'none',
+      isCombo:
+        typeof m.isCombo === 'boolean'
+          ? m.isCombo
+          : seedItem?.isCombo ?? false,
+      comboItems:
+        Array.isArray(m.comboItems)
+          ? normalizeComboItems(m.comboItems)
+          : seedItem?.comboItems ?? [],
+      compareAtPrice:
+        m.compareAtPrice !== undefined
+          ? normalizeCompareAtPrice(m.compareAtPrice)
+          : seedItem?.compareAtPrice ?? 0,
     };
   });
 
   const orders: Order[] = raw.orders.map((o) => {
     const method: PaymentMethod =
-      o.paymentMethod === 'upi_qr' || o.paymentMethod === 'counter_cash'
+      o.paymentMethod === 'upi_qr' ||
+      o.paymentMethod === 'counter_cash' ||
+      o.paymentMethod === 'card'
         ? o.paymentMethod
         : 'counter_cash';
     const paymentStatus: PaymentStatus =
@@ -211,11 +393,102 @@ function migratePlatformData(raw: PlatformData): PlatformData {
       paymentMethod: method,
       paymentStatus,
       upiRef: typeof o.upiRef === 'string' ? o.upiRef : undefined,
+      deliveryLandmark:
+        typeof o.deliveryLandmark === 'string' && o.deliveryLandmark.trim()
+          ? sanitizeDeliveryLandmark(o.deliveryLandmark)
+          : undefined,
+      deliveryPincode:
+        typeof o.deliveryPincode === 'string' && o.deliveryPincode.trim()
+          ? sanitizeDeliveryPincode(o.deliveryPincode) || undefined
+          : undefined,
+      deliveryInstructions:
+        typeof o.deliveryInstructions === 'string' && o.deliveryInstructions.trim()
+          ? sanitizeDeliveryInstructions(o.deliveryInstructions)
+          : undefined,
+      isScheduled: o.orderType === 'pickup' ? Boolean(o.isScheduled) : false,
+      scheduledFor:
+        o.orderType === 'pickup' &&
+        o.isScheduled &&
+        typeof o.scheduledFor === 'string' &&
+        o.scheduledFor.trim()
+          ? o.scheduledFor.trim()
+          : undefined,
+      pickupCode:
+        o.orderType === 'pickup'
+          ? typeof o.pickupCode === 'string' && isValidPickupCode(o.pickupCode)
+            ? o.pickupCode.trim().toUpperCase()
+            : generatePickupCode()
+          : undefined,
       publicBillToken:
         typeof o.publicBillToken === 'string' && o.publicBillToken.trim().length >= 16
           ? o.publicBillToken.trim()
           : generatePublicBillToken(),
+      riderName: typeof o.riderName === 'string' ? o.riderName : undefined,
+      riderPhone: typeof o.riderPhone === 'string' ? o.riderPhone : undefined,
+      riderLat: parseOptionalCoord(o.riderLat, -90, 90),
+      riderLng: parseOptionalCoord(o.riderLng, -180, 180),
+      riderHeading:
+        typeof o.riderHeading === 'number' && Number.isFinite(o.riderHeading)
+          ? o.riderHeading
+          : undefined,
+      riderLocationUpdatedAt:
+        typeof o.riderLocationUpdatedAt === 'string' ? o.riderLocationUpdatedAt : null,
+      deliveryLat:
+        parseOptionalCoord(o.deliveryLat, -90, 90) ??
+        (() => {
+          const rest = restaurants.find((r) => r.id === o.restaurantId);
+          return rest ? deriveDefaultDestinationCoords(rest, o.id).lat : null;
+        })(),
+      deliveryLng:
+        parseOptionalCoord(o.deliveryLng, -180, 180) ??
+        (() => {
+          const rest = restaurants.find((r) => r.id === o.restaurantId);
+          return rest ? deriveDefaultDestinationCoords(rest, o.id).lng : null;
+        })(),
+      etaMinutes:
+        typeof o.etaMinutes === 'number' && Number.isFinite(o.etaMinutes)
+          ? Math.max(0, Math.round(o.etaMinutes))
+          : null,
+      trackingEvents: normalizeTrackingEvents(o.trackingEvents),
     };
+  });
+
+  // Backfill Module #12 & #13 seeded demo orders if missing in older localStorage
+  const existingOrderIds = new Set(orders.map((o) => o.id));
+  for (const seedOrder of seed.orders) {
+    if (
+      (seedOrder.status === 'out_for_delivery' ||
+        seedOrder.id === 'ORD-1205' ||
+        seedOrder.id === 'ORD-2205') &&
+      !existingOrderIds.has(seedOrder.id)
+    ) {
+      orders.unshift(seedOrder);
+      existingOrderIds.add(seedOrder.id);
+    }
+  }
+
+  // Backfill Module #13 orderPaymentSplits
+  const existingSplits: OrderPaymentSplit[] = Array.isArray(raw.orderPaymentSplits)
+    ? raw.orderPaymentSplits
+    : [];
+  const existingSplitIds = new Set(existingSplits.map((s) => s.id));
+  const orderPaymentSplits: OrderPaymentSplit[] = [...existingSplits];
+  for (const seedSplit of seed.orderPaymentSplits ?? []) {
+    if (!existingSplitIds.has(seedSplit.id)) {
+      orderPaymentSplits.push(seedSplit);
+      existingSplitIds.add(seedSplit.id);
+    }
+  }
+
+  const splitsByOrderId = new Map<string, OrderPaymentSplit[]>();
+  for (const split of orderPaymentSplits) {
+    const bucket = splitsByOrderId.get(split.orderId) ?? [];
+    bucket.push(split);
+    splitsByOrderId.set(split.orderId, bucket);
+  }
+  const ordersWithSplits: Order[] = orders.map((order) => {
+    const matched = splitsByOrderId.get(order.id);
+    return matched && matched.length > 0 ? { ...order, paymentSplits: matched } : order;
   });
 
   const coupons: Coupon[] = Array.isArray(raw.coupons)
@@ -230,14 +503,47 @@ function migratePlatformData(raw: PlatformData): PlatformData {
     ? raw.tables
     : seed.tables ?? [];
 
+  const tenantFeatureOverrides: TenantFeatureOverride[] = Array.isArray(
+    raw.tenantFeatureOverrides
+  )
+    ? raw.tenantFeatureOverrides
+        .filter(
+          (row): row is TenantFeatureOverride =>
+            Boolean(row && typeof row === 'object' && typeof row.featureKey === 'string')
+        )
+        .map((row) => ({
+          ...row,
+          restaurantId: row.restaurantId || row.tenantId || '',
+          tenantId: row.restaurantId || row.tenantId || '',
+          isEnabled: Boolean(row.isEnabled),
+          updatedAt:
+            typeof row.updatedAt === 'string' && row.updatedAt
+              ? row.updatedAt
+              : new Date().toISOString(),
+        }))
+        .filter((row) => Boolean(row.restaurantId))
+    : [];
+
+  const superadminAuditLogs: SuperAdminAuditLog[] = Array.isArray(
+    raw.superadminAuditLogs
+  )
+    ? raw.superadminAuditLogs.filter(
+        (entry): entry is SuperAdminAuditLog =>
+          Boolean(entry && typeof entry === 'object' && typeof entry.id === 'string' && typeof entry.restaurantId === 'string')
+      )
+    : [];
+
   return {
     ...raw,
     restaurants,
     menuItems,
-    orders,
+    orders: ordersWithSplits,
     coupons,
     customerFeedback,
     tables,
+    tenantFeatureOverrides,
+    superadminAuditLogs,
+    orderPaymentSplits,
   };
 }
 
@@ -254,9 +560,14 @@ function normalizeRestaurantInput(
     suffix += 1;
   }
 
+  const subCheck = validateSubdomain(input.subdomain);
+  const domCheck = validateCustomDomain(input.customDomain);
+
   return {
     id: generateId('rest'),
     slug: finalSlug,
+    subdomain: subCheck.valid && subCheck.normalized ? subCheck.normalized : undefined,
+    customDomain: domCheck.valid && domCheck.normalized ? domCheck.normalized : undefined,
     name: input.name.trim(),
     tagline: input.tagline.trim() || 'Freshly prepared, delivered hot',
     logoUrl: input.logoUrl.trim(),
@@ -270,6 +581,17 @@ function normalizeRestaurantInput(
     packagingFee: Math.max(0, roundCurrency(input.packagingFee)),
     gstPercent: Math.max(0, Math.min(28, roundCurrency(input.gstPercent))),
     minOrderAmount: Math.max(0, roundCurrency(input.minOrderAmount)),
+    freeDeliveryAbove: Math.max(0, roundCurrency(input.freeDeliveryAbove ?? 0)),
+    estimatedDeliveryMins: Math.min(
+      180,
+      Math.max(5, Math.round(input.estimatedDeliveryMins ?? 35) || 35)
+    ),
+    serviceablePincodes: normalizeServiceablePincodes(input.serviceablePincodes),
+    estimatedPickupMins: normalizeEstimatedPickupMins(input.estimatedPickupMins),
+    allowScheduledPreorders: input.allowScheduledPreorders !== false,
+    preorderSlotIntervalMins: normalizeSlotInterval(input.preorderSlotIntervalMins),
+    preorderMaxDaysAhead: normalizePreorderMaxDaysAhead(input.preorderMaxDaysAhead),
+    pickupInstructions: sanitizePickupInstructions(input.pickupInstructions),
     upiId: input.upiId.trim(),
     upiQrImageUrl: input.upiQrImageUrl.trim(),
     paymentModes: normalizePaymentModes(input.paymentModes),
@@ -288,6 +610,17 @@ function normalizeRestaurantInput(
     dineInPin: isValidDineInPin(input.dineInPin)
       ? sanitizeDineInPin(input.dineInPin)
       : generateDineInPin(),
+    dineInPayAtTable: input.dineInPayAtTable !== false,
+    dineInPayAtCounter: input.dineInPayAtCounter !== false,
+    dineInServiceChargePercent: Math.min(
+      15,
+      Math.max(0, roundCurrency(Number(input.dineInServiceChargePercent ?? 0) || 0))
+    ),
+    planTier: normalizePlanTier(input.planTier, 'growth'),
+    billingStatus: normalizeBillingStatus(input.billingStatus, 'active'),
+    suspendedReason: (input.suspendedReason ?? '').trim(),
+    suspendedAt: input.suspendedAt ?? null,
+    suspendedBy: (input.suspendedBy ?? '').trim(),
     createdAt: new Date().toISOString(),
   };
 }
@@ -299,6 +632,14 @@ function sanitizeRestaurantPatch(
   const out: Partial<Omit<Restaurant, 'id' | 'createdAt'>> = { ...patch };
   if (patch.slug !== undefined) {
     out.slug = sanitizeSlug(patch.slug) || fallback?.slug;
+  }
+  if (patch.subdomain !== undefined) {
+    const subCheck = validateSubdomain(patch.subdomain);
+    out.subdomain = subCheck.valid ? subCheck.normalized : fallback?.subdomain;
+  }
+  if (patch.customDomain !== undefined) {
+    const domCheck = validateCustomDomain(patch.customDomain);
+    out.customDomain = domCheck.valid ? domCheck.normalized : fallback?.customDomain;
   }
   if (patch.name !== undefined) out.name = patch.name.trim();
   if (patch.tagline !== undefined) out.tagline = patch.tagline.trim();
@@ -324,6 +665,33 @@ function sanitizeRestaurantPatch(
   if (patch.minOrderAmount !== undefined) {
     out.minOrderAmount = Math.max(0, roundCurrency(patch.minOrderAmount));
   }
+  if (patch.freeDeliveryAbove !== undefined) {
+    out.freeDeliveryAbove = Math.max(0, roundCurrency(Number(patch.freeDeliveryAbove) || 0));
+  }
+  if (patch.estimatedDeliveryMins !== undefined) {
+    out.estimatedDeliveryMins = Math.min(
+      180,
+      Math.max(5, Math.round(Number(patch.estimatedDeliveryMins) || 35))
+    );
+  }
+  if (patch.serviceablePincodes !== undefined) {
+    out.serviceablePincodes = normalizeServiceablePincodes(patch.serviceablePincodes);
+  }
+  if (patch.estimatedPickupMins !== undefined) {
+    out.estimatedPickupMins = normalizeEstimatedPickupMins(patch.estimatedPickupMins);
+  }
+  if (patch.allowScheduledPreorders !== undefined) {
+    out.allowScheduledPreorders = Boolean(patch.allowScheduledPreorders);
+  }
+  if (patch.preorderSlotIntervalMins !== undefined) {
+    out.preorderSlotIntervalMins = normalizeSlotInterval(patch.preorderSlotIntervalMins);
+  }
+  if (patch.preorderMaxDaysAhead !== undefined) {
+    out.preorderMaxDaysAhead = normalizePreorderMaxDaysAhead(patch.preorderMaxDaysAhead);
+  }
+  if (patch.pickupInstructions !== undefined) {
+    out.pickupInstructions = sanitizePickupInstructions(patch.pickupInstructions);
+  }
   if (patch.upiId !== undefined) out.upiId = patch.upiId.trim();
   if (patch.upiQrImageUrl !== undefined) out.upiQrImageUrl = patch.upiQrImageUrl.trim();
   if (patch.paymentModes !== undefined) {
@@ -347,6 +715,49 @@ function sanitizeRestaurantPatch(
   }
   if (patch.requireDineInPin !== undefined) {
     out.requireDineInPin = Boolean(patch.requireDineInPin);
+  }
+  if (patch.dineInPayAtTable !== undefined) {
+    out.dineInPayAtTable = Boolean(patch.dineInPayAtTable);
+  }
+  if (patch.dineInPayAtCounter !== undefined) {
+    out.dineInPayAtCounter = Boolean(patch.dineInPayAtCounter);
+  }
+  if (patch.dineInServiceChargePercent !== undefined) {
+    const pct = Number(patch.dineInServiceChargePercent);
+    out.dineInServiceChargePercent = Number.isFinite(pct)
+      ? Math.min(15, Math.max(0, roundCurrency(pct)))
+      : 0;
+  }
+  if (
+    out.dineInPayAtTable === false &&
+    (out.dineInPayAtCounter === false ||
+      (out.dineInPayAtCounter === undefined && fallback?.dineInPayAtCounter === false))
+  ) {
+    out.dineInPayAtCounter = true;
+  }
+  if (
+    out.dineInPayAtCounter === false &&
+    (out.dineInPayAtTable === undefined && fallback?.dineInPayAtTable === false)
+  ) {
+    out.dineInPayAtTable = true;
+  }
+  if (patch.planTier !== undefined) {
+    out.planTier = normalizePlanTier(patch.planTier, fallback?.planTier ?? 'growth');
+  }
+  if (patch.billingStatus !== undefined) {
+    out.billingStatus = normalizeBillingStatus(
+      patch.billingStatus,
+      fallback?.billingStatus ?? 'active'
+    );
+  }
+  if (patch.suspendedReason !== undefined) {
+    out.suspendedReason = patch.suspendedReason.trim();
+  }
+  if (patch.suspendedAt !== undefined) {
+    out.suspendedAt = patch.suspendedAt;
+  }
+  if (patch.suspendedBy !== undefined) {
+    out.suspendedBy = patch.suspendedBy.trim();
   }
   if (patch.dineInPin !== undefined) {
     const cleanPin = sanitizeDineInPin(patch.dineInPin);
@@ -648,6 +1059,9 @@ export const dataService = {
       customerName: string;
       customerPhone: string;
       deliveryAddress?: string;
+      deliveryLandmark?: string;
+      deliveryPincode?: string;
+      deliveryInstructions?: string;
       orderType: OrderType;
       tableNumber?: string;
       tableToken?: string;
@@ -656,10 +1070,69 @@ export const dataService = {
       upiRef?: string;
       couponCode?: string;
       loyaltyRedeemed?: number;
+      isScheduled?: boolean;
+      scheduledFor?: string;
+      pickupCodeOverride?: string;
     }
   ): { data: PlatformData; carts: CartByRestaurant; order: Order } {
     const { restaurant } = params;
+    if (normalizeBillingStatus(restaurant.billingStatus, 'active') === 'suspended') {
+      throw new Error(BILLING_SUSPENDED_MESSAGE);
+    }
+    if (params.orderType === 'delivery') {
+      const deliveryFeature = resolveEffectiveFeature(
+        'channel_delivery',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!deliveryFeature.effective) {
+        throw new Error('Delivery ordering is currently disabled for this restaurant.');
+      }
+    }
+    if (params.orderType === 'pickup') {
+      const takeawayFeature = resolveEffectiveFeature(
+        'channel_takeaway',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!takeawayFeature.effective) {
+        throw new Error('Takeaway / Pickup ordering is currently disabled for this restaurant.');
+      }
+    }
+    if (params.orderType === 'dine_in') {
+      const dineInFeature = resolveEffectiveFeature(
+        'channel_qr_dinein',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!dineInFeature.effective) {
+        throw new Error('QR Code Dine-In ordering is currently disabled for this restaurant.');
+      }
+    }
     const cartItems = getCartForRestaurant(carts, restaurant.id);
+    const menuDynamicFeature = resolveEffectiveFeature(
+      'menu_dynamic',
+      restaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+    );
+    for (const c of cartItems) {
+      const liveItem = data.menuItems.find(
+        (m) => m.id === c.menuItemId && m.restaurantId === restaurant.id
+      );
+      if (!liveItem) continue;
+      if (menuDynamicFeature.effective && !liveItem.inStock) {
+        throw new Error(`Item '${liveItem.name}' is currently out of stock.`);
+      }
+      if (!menuDynamicFeature.effective) {
+        const hasVariant = Boolean(c.selectedVariant?.name);
+        const hasAddons = Boolean(c.selectedAddons && c.selectedAddons.length > 0);
+        if (liveItem.isCombo || hasVariant || hasAddons) {
+          throw new Error(
+            'Dynamic menu options are currently disabled for this restaurant.'
+          );
+        }
+      }
+    }
     const loyaltyPct =
       restaurant.loyaltyEnabled === false ? 0 : restaurant.loyaltyPercent ?? 5;
     const customerProfile = getCustomerProfileByPhone(
@@ -681,6 +1154,9 @@ export const dataService = {
         customerName: params.customerName,
         customerPhone: params.customerPhone,
         deliveryAddress: params.deliveryAddress,
+        deliveryLandmark: params.deliveryLandmark,
+        deliveryPincode: params.deliveryPincode,
+        deliveryInstructions: params.deliveryInstructions,
         orderType: params.orderType,
         tableToken: params.tableToken,
         dineInPin: params.dineInPin,
@@ -688,6 +1164,11 @@ export const dataService = {
         upiRef: params.upiRef,
         couponCode: params.couponCode,
         loyaltyRedeemed: params.loyaltyRedeemed ?? 0,
+        isScheduled: params.orderType === 'pickup' ? Boolean(params.isScheduled) : false,
+        scheduledFor:
+          params.orderType === 'pickup' && params.isScheduled
+            ? params.scheduledFor
+            : undefined,
         items: cartItems.map((c) => ({
           menuItemId: c.menuItemId,
           qty: c.qty,
@@ -699,18 +1180,36 @@ export const dataService = {
       },
     });
 
+    const authoritativePickupCode =
+      validated.orderType === 'pickup'
+        ? params.pickupCodeOverride && isValidPickupCode(params.pickupCodeOverride)
+          ? params.pickupCodeOverride.trim().toUpperCase()
+          : validated.pickupCode || generatePickupCode()
+        : undefined;
+
     const order: Order = {
       id: validated.orderId || generateDraftOrderId(),
       restaurantId: validated.restaurantId,
       customerName: validated.customerName,
       customerPhone: validated.customerPhone,
       deliveryAddress: validated.deliveryAddress,
+      deliveryLandmark: validated.deliveryLandmark,
+      deliveryPincode: validated.deliveryPincode,
+      deliveryInstructions: validated.deliveryInstructions,
       orderType: validated.orderType,
       tableNumber: validated.tableNumber,
+      isScheduled: validated.orderType === 'pickup' ? Boolean(validated.isScheduled) : false,
+      scheduledFor:
+        validated.orderType === 'pickup' && validated.isScheduled
+          ? validated.scheduledFor
+          : undefined,
+      pickupCode: authoritativePickupCode,
       items: validated.items,
       subtotal: validated.subtotal,
       deliveryFee: validated.deliveryFee,
       packagingFee: validated.packagingFee,
+      serviceChargeAmount:
+        validated.serviceChargeAmount > 0 ? validated.serviceChargeAmount : undefined,
       gstAmount: validated.gstAmount,
       grandTotal: validated.grandTotal,
       couponCode: validated.couponCode,
@@ -752,15 +1251,66 @@ export const dataService = {
       customerName?: string;
       customerPhone?: string;
       deliveryAddress?: string;
+      deliveryLandmark?: string;
+      deliveryPincode?: string;
+      deliveryInstructions?: string;
       orderType: OrderType;
       tableNumber?: string;
       paymentMethod: PaymentMethod;
       paymentStatus: PaymentStatus;
       upiRef?: string;
       status?: OrderStatus;
+      isScheduled?: boolean;
+      scheduledFor?: string;
+      paymentSplits?: Array<{
+        label: string;
+        paymentMethod: SplitPaymentMethod;
+        amount: number;
+        status?: 'pending' | 'paid' | 'failed';
+        transactionRef?: string;
+      }>;
     }
   ): { data: PlatformData; order: Order } {
     const { restaurant } = params;
+    if (params.orderType === 'delivery') {
+      const deliveryFeature = resolveEffectiveFeature(
+        'channel_delivery',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!deliveryFeature.effective) {
+        throw new Error('Delivery Channel is currently turned OFF for this restaurant.');
+      }
+    }
+    let normalizedScheduledFor: string | undefined;
+    const isScheduledPickup = params.orderType === 'pickup' && Boolean(params.isScheduled);
+    if (params.orderType === 'pickup') {
+      const takeawayFeature = resolveEffectiveFeature(
+        'channel_takeaway',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!takeawayFeature.effective) {
+        throw new Error('Takeaway / Pickup Channel is currently turned OFF for this restaurant.');
+      }
+      if (isScheduledPickup) {
+        if (restaurant.allowScheduledPreorders === false) {
+          throw new Error('Scheduled pickup pre-orders are currently turned off for this restaurant.');
+        }
+        const slotCheck = validateScheduledPickupSlot({
+          openingTime: restaurant.openingTime,
+          closingTime: restaurant.closingTime,
+          estimatedPickupMins: restaurant.estimatedPickupMins,
+          slotIntervalMins: restaurant.preorderSlotIntervalMins,
+          maxDaysAhead: restaurant.preorderMaxDaysAhead,
+          scheduledForIso: params.scheduledFor,
+        });
+        if (!slotCheck.valid) {
+          throw new Error(slotCheck.error);
+        }
+        normalizedScheduledFor = slotCheck.normalizedIso;
+      }
+    }
     const isolatedItems = params.items.filter(
       (item) => item.restaurantId === restaurant.id && item.qty > 0
     );
@@ -774,14 +1324,32 @@ export const dataService = {
     const bill = calculateBill({
       subtotal,
       deliveryFee: restaurant.deliveryFee,
+      freeDeliveryAbove: restaurant.freeDeliveryAbove,
       packagingFee: restaurant.packagingFee,
+      serviceChargePercent: restaurant.dineInServiceChargePercent,
       gstPercent: restaurant.gstPercent,
       orderType: params.orderType,
     });
 
     const trimmedRef = params.upiRef?.trim();
+    const orderId = params.orderId?.trim() || generateDraftOrderId();
+    const builtSplits =
+      Array.isArray(params.paymentSplits) && params.paymentSplits.length > 0
+        ? buildOrderPaymentSplits({
+            orderId,
+            restaurantId: restaurant.id,
+            splitMode: 'mixed_tender',
+            shares: params.paymentSplits.map((s) => ({
+              label: s.label,
+              paymentMethod: s.paymentMethod,
+              amount: s.amount,
+              status: s.status ?? (params.paymentStatus === 'paid' ? 'paid' : 'pending'),
+              transactionRef: s.transactionRef,
+            })),
+          })
+        : [];
     const order: Order = {
-      id: params.orderId?.trim() || generateDraftOrderId(),
+      id: orderId,
       restaurantId: restaurant.id,
       customerName: params.customerName?.trim() || 'Walk-in Guest',
       customerPhone: params.customerPhone?.trim() || '',
@@ -789,11 +1357,26 @@ export const dataService = {
         params.orderType === 'delivery'
           ? params.deliveryAddress?.trim() || undefined
           : undefined,
+      deliveryLandmark:
+        params.orderType === 'delivery'
+          ? sanitizeDeliveryLandmark(params.deliveryLandmark) || undefined
+          : undefined,
+      deliveryPincode:
+        params.orderType === 'delivery'
+          ? sanitizeDeliveryPincode(params.deliveryPincode) || undefined
+          : undefined,
+      deliveryInstructions:
+        params.orderType === 'delivery'
+          ? sanitizeDeliveryInstructions(params.deliveryInstructions) || undefined
+          : undefined,
       orderType: params.orderType,
       tableNumber:
         params.orderType === 'dine_in'
           ? params.tableNumber?.trim() || undefined
           : undefined,
+      isScheduled: isScheduledPickup,
+      scheduledFor: isScheduledPickup ? normalizedScheduledFor : undefined,
+      pickupCode: params.orderType === 'pickup' ? generatePickupCode() : undefined,
       items: isolatedItems.map((c) => ({
         menuItemId: c.menuItemId,
         name: c.name,
@@ -807,6 +1390,8 @@ export const dataService = {
       subtotal: bill.subtotal,
       deliveryFee: bill.deliveryFee,
       packagingFee: bill.packagingFee,
+      serviceChargeAmount:
+        (bill.serviceChargeAmount ?? 0) > 0 ? bill.serviceChargeAmount : undefined,
       gstAmount: bill.gstAmount,
       grandTotal: bill.grandTotal,
       status: params.status ?? 'accepted',
@@ -815,12 +1400,17 @@ export const dataService = {
       upiRef:
         params.paymentMethod === 'upi_qr' && trimmedRef ? trimmedRef : undefined,
       publicBillToken: generatePublicBillToken(),
+      paymentSplits: builtSplits.length > 0 ? builtSplits : undefined,
       createdAt: new Date().toISOString(),
     };
 
     const nextData: PlatformData = {
       ...data,
       orders: [order, ...data.orders],
+      orderPaymentSplits:
+        builtSplits.length > 0
+          ? [...builtSplits, ...(data.orderPaymentSplits ?? [])]
+          : data.orderPaymentSplits ?? [],
     };
     this.savePlatformData(nextData);
     return { data: nextData, order };
@@ -835,6 +1425,25 @@ export const dataService = {
     const nextOrders = data.orders.map((o) =>
       o.id === orderId && o.restaurantId === restaurantId ? { ...o, status } : o
     );
+    const next: PlatformData = { ...data, orders: nextOrders };
+    this.savePlatformData(next);
+    return next;
+  },
+
+  updateOrderTracking(
+    data: PlatformData,
+    restaurantId: string,
+    orderId: string,
+    patch: OrderTrackingPatch
+  ): PlatformData {
+    const restaurant = data.restaurants.find((r) => r.id === restaurantId);
+    if (!restaurant) return data;
+    const nextOrders = data.orders.map((o) => {
+      if (o.id !== orderId || o.restaurantId !== restaurantId) return o;
+      const updated = applyTrackingPatchToOrder(o, restaurant, patch);
+      setLocalOrderTrackingOverride(updated);
+      return updated;
+    });
     const next: PlatformData = { ...data, orders: nextOrders };
     this.savePlatformData(next);
     return next;
@@ -1003,6 +1612,15 @@ export const dataService = {
     restaurantId: string,
     tableNumberRaw: string
   ): { data: PlatformData; table: RestaurantTable } {
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const dineInFeature = resolveEffectiveFeature(
+      'channel_qr_dinein',
+      rest?.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurantId)
+    );
+    if (!dineInFeature.effective) {
+      throw new Error('QR Code Dine-In & Pay-at-Table is currently turned OFF for this restaurant.');
+    }
     const tableNumber = sanitizeTableNumber(tableNumberRaw);
     if (!tableNumber) {
       throw new Error('Please enter a valid table number or label (e.g., 7, A1).');
@@ -1036,6 +1654,15 @@ export const dataService = {
     restaurantId: string,
     tableId: string
   ): { data: PlatformData; table: RestaurantTable | null } {
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const dineInFeature = resolveEffectiveFeature(
+      'channel_qr_dinein',
+      rest?.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurantId)
+    );
+    if (!dineInFeature.effective) {
+      throw new Error('QR Code Dine-In & Pay-at-Table is currently turned OFF for this restaurant.');
+    }
     let updated: RestaurantTable | null = null;
     const nextTables = (data.tables ?? []).map((t) => {
       if (t.id === tableId && t.restaurantId === restaurantId) {
@@ -1055,6 +1682,15 @@ export const dataService = {
     tableId: string,
     isActive: boolean
   ): PlatformData {
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const dineInFeature = resolveEffectiveFeature(
+      'channel_qr_dinein',
+      rest?.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurantId)
+    );
+    if (!dineInFeature.effective) {
+      throw new Error('QR Code Dine-In & Pay-at-Table is currently turned OFF for this restaurant.');
+    }
     const next: PlatformData = {
       ...data,
       tables: (data.tables ?? []).map((t) =>
@@ -1072,6 +1708,15 @@ export const dataService = {
     restaurantId: string,
     tableId: string
   ): PlatformData {
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const dineInFeature = resolveEffectiveFeature(
+      'channel_qr_dinein',
+      rest?.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurantId)
+    );
+    if (!dineInFeature.effective) {
+      throw new Error('QR Code Dine-In & Pay-at-Table is currently turned OFF for this restaurant.');
+    }
     const next: PlatformData = {
       ...data,
       tables: (data.tables ?? []).filter(
@@ -1252,13 +1897,17 @@ export const dataService = {
       return this.loadPlatformData();
     }
 
-    const [restRes, catRes, itemRes, couponRes, sessionRes] = await Promise.all([
-      client.from('restaurants').select('*').order('created_at', { ascending: false }),
-      client.from('categories').select('*').order('sort_order', { ascending: true }),
-      client.from('menu_items').select('*').order('name', { ascending: true }),
-      client.from('coupons').select('*').order('created_at', { ascending: false }),
-      client.auth.getSession(),
-    ]);
+    const [restRes, catRes, itemRes, couponRes, overridesRes, sessionRes] =
+      await Promise.all([
+        client.from('restaurants').select('*').order('created_at', { ascending: false }),
+        client.from('categories').select('*').order('sort_order', { ascending: true }),
+        client.from('menu_items').select('*').order('name', { ascending: true }),
+        client.from('coupons').select('*').order('created_at', { ascending: false }),
+        client
+          .from('tenant_feature_overrides')
+          .select('id, restaurant_id, feature_key, is_enabled, updated_by, updated_at'),
+        client.auth.getSession(),
+      ]);
 
     if (restRes.error) throw new Error(restRes.error.message);
     if (catRes.error) throw new Error(catRes.error.message);
@@ -1267,6 +1916,13 @@ export const dataService = {
     const coupons: Coupon[] =
       !couponRes.error && couponRes.data
         ? (couponRes.data as CouponRow[]).map(mapCouponFromRow)
+        : [];
+
+    const tenantFeatureOverrides: TenantFeatureOverride[] =
+      !overridesRes.error && overridesRes.data
+        ? (overridesRes.data as TenantFeatureOverrideRow[]).map(
+            mapTenantFeatureOverrideFromRow
+          )
         : [];
 
     // Orders, customer feedback & table QR tokens are protected by RLS; fetch only when authenticated as staff.
@@ -1306,6 +1962,7 @@ export const dataService = {
       coupons,
       customerFeedback,
       tables,
+      tenantFeatureOverrides,
     };
   },
 
@@ -1328,6 +1985,8 @@ export const dataService = {
         id: restaurant.id,
         ...mapRestaurantPatchToRow({
           slug: restaurant.slug,
+          subdomain: restaurant.subdomain,
+          customDomain: restaurant.customDomain,
           name: restaurant.name,
           tagline: restaurant.tagline,
           logoUrl: restaurant.logoUrl,
@@ -1341,6 +2000,14 @@ export const dataService = {
           packagingFee: restaurant.packagingFee,
           gstPercent: restaurant.gstPercent,
           minOrderAmount: restaurant.minOrderAmount,
+          freeDeliveryAbove: restaurant.freeDeliveryAbove,
+          estimatedDeliveryMins: restaurant.estimatedDeliveryMins,
+          serviceablePincodes: restaurant.serviceablePincodes,
+          estimatedPickupMins: restaurant.estimatedPickupMins,
+          allowScheduledPreorders: restaurant.allowScheduledPreorders,
+          preorderSlotIntervalMins: restaurant.preorderSlotIntervalMins,
+          preorderMaxDaysAhead: restaurant.preorderMaxDaysAhead,
+          pickupInstructions: restaurant.pickupInstructions,
           upiId: restaurant.upiId,
           upiQrImageUrl: restaurant.upiQrImageUrl,
           paymentModes: restaurant.paymentModes,
@@ -1356,6 +2023,9 @@ export const dataService = {
           receiptFooterNote: restaurant.receiptFooterNote,
           requireDineInPin: restaurant.requireDineInPin,
           dineInPin: restaurant.dineInPin,
+          dineInPayAtTable: restaurant.dineInPayAtTable,
+          dineInPayAtCounter: restaurant.dineInPayAtCounter,
+          dineInServiceChargePercent: restaurant.dineInServiceChargePercent,
         }),
         created_at: restaurant.createdAt,
       })
@@ -1684,6 +2354,9 @@ export const dataService = {
       customerName: string;
       customerPhone: string;
       deliveryAddress?: string;
+      deliveryLandmark?: string;
+      deliveryPincode?: string;
+      deliveryInstructions?: string;
       orderType: OrderType;
       tableNumber?: string;
       tableToken?: string;
@@ -1692,9 +2365,44 @@ export const dataService = {
       upiRef?: string;
       couponCode?: string;
       loyaltyRedeemed?: number;
+      isScheduled?: boolean;
+      scheduledFor?: string;
     }
   ): Promise<{ data: PlatformData; carts: CartByRestaurant; order: Order }> {
     const { restaurant } = params;
+    if (normalizeBillingStatus(restaurant.billingStatus, 'active') === 'suspended') {
+      throw new Error(BILLING_SUSPENDED_MESSAGE);
+    }
+    if (params.orderType === 'delivery') {
+      const deliveryFeature = resolveEffectiveFeature(
+        'channel_delivery',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!deliveryFeature.effective) {
+        throw new Error('Delivery ordering is currently disabled for this restaurant.');
+      }
+    }
+    if (params.orderType === 'pickup') {
+      const takeawayFeature = resolveEffectiveFeature(
+        'channel_takeaway',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!takeawayFeature.effective) {
+        throw new Error('Takeaway / Pickup ordering is currently disabled for this restaurant.');
+      }
+    }
+    if (params.orderType === 'dine_in') {
+      const dineInFeature = resolveEffectiveFeature(
+        'channel_qr_dinein',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!dineInFeature.effective) {
+        throw new Error('QR Code Dine-In ordering is currently disabled for this restaurant.');
+      }
+    }
     const cartItems = getCartForRestaurant(carts, restaurant.id);
     const loyaltyPct =
       restaurant.loyaltyEnabled === false ? 0 : restaurant.loyaltyPercent ?? 5;
@@ -1738,6 +2446,9 @@ export const dataService = {
         customerName: params.customerName,
         customerPhone: params.customerPhone,
         deliveryAddress: params.deliveryAddress,
+        deliveryLandmark: params.deliveryLandmark,
+        deliveryPincode: params.deliveryPincode,
+        deliveryInstructions: params.deliveryInstructions,
         orderType: params.orderType,
         tableToken: params.tableToken,
         dineInPin: params.dineInPin,
@@ -1745,6 +2456,11 @@ export const dataService = {
         upiRef: params.upiRef,
         couponCode: params.couponCode,
         loyaltyRedeemed: params.loyaltyRedeemed ?? 0,
+        isScheduled: params.orderType === 'pickup' ? Boolean(params.isScheduled) : false,
+        scheduledFor:
+          params.orderType === 'pickup' && params.isScheduled
+            ? params.scheduledFor
+            : undefined,
         items: cartItems.map((c) => ({
           menuItemId: c.menuItemId,
           qty: c.qty,
@@ -1764,13 +2480,22 @@ export const dataService = {
       customerName: clientValidated.customerName,
       customerPhone: clientValidated.customerPhone,
       deliveryAddress: clientValidated.deliveryAddress,
+      deliveryLandmark: clientValidated.deliveryLandmark,
+      deliveryPincode: clientValidated.deliveryPincode,
+      deliveryInstructions: clientValidated.deliveryInstructions,
       orderType: clientValidated.orderType,
+      isScheduled: clientValidated.orderType === 'pickup' ? Boolean(clientValidated.isScheduled) : false,
+      scheduledFor:
+        clientValidated.orderType === 'pickup' && clientValidated.isScheduled
+          ? clientValidated.scheduledFor
+          : undefined,
       tableToken: params.orderType === 'dine_in' ? params.tableToken : undefined,
       dineInPin: params.orderType === 'dine_in' ? params.dineInPin : undefined,
       paymentMethod: clientValidated.paymentMethod,
       upiRef: clientValidated.upiRef,
       couponCode: clientValidated.couponCode,
       loyaltyRedeemed: clientValidated.loyaltyRedeemed,
+      submittedDeliveryFee: clientValidated.deliveryFee,
       submittedGrandTotal: clientValidated.grandTotal,
       items: cartItems.map((c) => ({
         menuItemId: c.menuItemId,
@@ -1789,7 +2514,7 @@ export const dataService = {
         body: JSON.stringify(apiPayload),
       });
       const json = (await response.json().catch(() => null)) as
-        | { mode?: string; order?: Order; error?: string }
+        | { mode?: string; order?: Order; pickupCode?: string; error?: string }
         | null;
 
       if (!response.ok) {
@@ -1812,7 +2537,10 @@ export const dataService = {
       }
 
       if (!client) {
-        return this.placeOrder(data, carts, params);
+        return this.placeOrder(data, carts, {
+          ...params,
+          pickupCodeOverride: json?.pickupCode,
+        });
       }
     }
 
@@ -1828,6 +2556,9 @@ export const dataService = {
       p_customer_name: clientValidated.customerName,
       p_customer_phone: clientValidated.customerPhone,
       p_delivery_address: clientValidated.deliveryAddress ?? null,
+      p_delivery_landmark: clientValidated.deliveryLandmark ?? null,
+      p_delivery_pincode: clientValidated.deliveryPincode ?? null,
+      p_delivery_instructions: clientValidated.deliveryInstructions ?? null,
       p_order_type: clientValidated.orderType,
       p_table_number: null,
       p_payment_method: clientValidated.paymentMethod,
@@ -1839,6 +2570,12 @@ export const dataService = {
       p_table_token: params.orderType === 'dine_in' ? params.tableToken ?? null : null,
       p_dine_in_pin: params.orderType === 'dine_in' ? params.dineInPin ?? null : null,
       p_items: apiPayload.items,
+      p_is_scheduled:
+        clientValidated.orderType === 'pickup' ? Boolean(clientValidated.isScheduled) : false,
+      p_scheduled_for:
+        clientValidated.orderType === 'pickup' && clientValidated.isScheduled
+          ? clientValidated.scheduledFor ?? null
+          : null,
     });
     if (error || !rpcOrder) {
       throw new Error(error?.message || 'Unable to place order at this time.');
@@ -1863,20 +2600,71 @@ export const dataService = {
       customerName?: string;
       customerPhone?: string;
       deliveryAddress?: string;
+      deliveryLandmark?: string;
+      deliveryPincode?: string;
+      deliveryInstructions?: string;
       orderType: OrderType;
       tableNumber?: string;
       paymentMethod: PaymentMethod;
       paymentStatus: PaymentStatus;
       upiRef?: string;
       status?: OrderStatus;
+      isScheduled?: boolean;
+      scheduledFor?: string;
+      paymentSplits?: Array<{
+        label: string;
+        paymentMethod: SplitPaymentMethod;
+        amount: number;
+        status?: 'pending' | 'paid' | 'failed';
+        transactionRef?: string;
+      }>;
     }
   ): Promise<{ data: PlatformData; order: Order }> {
+    const { restaurant } = params;
+    if (params.orderType === 'delivery') {
+      const deliveryFeature = resolveEffectiveFeature(
+        'channel_delivery',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!deliveryFeature.effective) {
+        throw new Error('Delivery Channel is currently turned OFF for this restaurant.');
+      }
+    }
+    let normalizedScheduledFor: string | undefined;
+    const isScheduledPickup = params.orderType === 'pickup' && Boolean(params.isScheduled);
+    if (params.orderType === 'pickup') {
+      const takeawayFeature = resolveEffectiveFeature(
+        'channel_takeaway',
+        restaurant.planTier,
+        overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+      );
+      if (!takeawayFeature.effective) {
+        throw new Error('Takeaway / Pickup Channel is currently turned OFF for this restaurant.');
+      }
+      if (isScheduledPickup) {
+        if (restaurant.allowScheduledPreorders === false) {
+          throw new Error('Scheduled pickup pre-orders are currently turned off for this restaurant.');
+        }
+        const slotCheck = validateScheduledPickupSlot({
+          openingTime: restaurant.openingTime,
+          closingTime: restaurant.closingTime,
+          estimatedPickupMins: restaurant.estimatedPickupMins,
+          slotIntervalMins: restaurant.preorderSlotIntervalMins,
+          maxDaysAhead: restaurant.preorderMaxDaysAhead,
+          scheduledForIso: params.scheduledFor,
+        });
+        if (!slotCheck.valid) {
+          throw new Error(slotCheck.error);
+        }
+        normalizedScheduledFor = slotCheck.normalizedIso;
+      }
+    }
     const client = getSupabaseClient();
     if (!client) {
       return this.createDirectOrder(data, params);
     }
 
-    const { restaurant } = params;
     const isolatedItems = params.items.filter(
       (item) => item.restaurantId === restaurant.id && item.qty > 0
     );
@@ -1890,7 +2678,9 @@ export const dataService = {
     const bill = calculateBill({
       subtotal,
       deliveryFee: restaurant.deliveryFee,
+      freeDeliveryAbove: restaurant.freeDeliveryAbove,
       packagingFee: restaurant.packagingFee,
+      serviceChargePercent: restaurant.dineInServiceChargePercent,
       gstPercent: restaurant.gstPercent,
       orderType: params.orderType,
     });
@@ -1905,11 +2695,26 @@ export const dataService = {
         params.orderType === 'delivery'
           ? params.deliveryAddress?.trim() || undefined
           : undefined,
+      deliveryLandmark:
+        params.orderType === 'delivery'
+          ? sanitizeDeliveryLandmark(params.deliveryLandmark) || undefined
+          : undefined,
+      deliveryPincode:
+        params.orderType === 'delivery'
+          ? sanitizeDeliveryPincode(params.deliveryPincode) || undefined
+          : undefined,
+      deliveryInstructions:
+        params.orderType === 'delivery'
+          ? sanitizeDeliveryInstructions(params.deliveryInstructions) || undefined
+          : undefined,
       orderType: params.orderType,
       tableNumber:
         params.orderType === 'dine_in'
           ? params.tableNumber?.trim() || undefined
           : undefined,
+      isScheduled: isScheduledPickup,
+      scheduledFor: isScheduledPickup ? normalizedScheduledFor : undefined,
+      pickupCode: params.orderType === 'pickup' ? generatePickupCode() : undefined,
       items: isolatedItems.map((c) => ({
         menuItemId: c.menuItemId,
         name: c.name,
@@ -1923,6 +2728,8 @@ export const dataService = {
       subtotal: bill.subtotal,
       deliveryFee: bill.deliveryFee,
       packagingFee: bill.packagingFee,
+      serviceChargeAmount:
+        (bill.serviceChargeAmount ?? 0) > 0 ? bill.serviceChargeAmount : undefined,
       gstAmount: bill.gstAmount,
       grandTotal: bill.grandTotal,
       status: params.status ?? 'accepted',
@@ -1937,9 +2744,45 @@ export const dataService = {
     const { error } = await client.from('orders').insert(mapOrderToInsertRow(order));
     if (error) throw new Error(error.message);
 
+    let createdSplits: OrderPaymentSplit[] = [];
+    if (Array.isArray(params.paymentSplits) && params.paymentSplits.length > 0) {
+      createdSplits = buildOrderPaymentSplits({
+        orderId: order.id,
+        restaurantId: restaurant.id,
+        splitMode: 'mixed_tender',
+        shares: params.paymentSplits.map((s) => ({
+          label: s.label,
+          paymentMethod: s.paymentMethod,
+          amount: s.amount,
+          status: s.status ?? (params.paymentStatus === 'paid' ? 'paid' : 'pending'),
+          transactionRef: s.transactionRef,
+        })),
+      });
+      await client.from('order_payment_splits').insert(
+        createdSplits.map((s) => ({
+          id: s.id,
+          order_id: s.orderId,
+          restaurant_id: s.restaurantId,
+          split_mode: s.splitMode,
+          label: s.label,
+          payment_method: s.paymentMethod,
+          amount: s.amount,
+          assigned_items: s.assignedItems,
+          status: s.status,
+          transaction_ref: s.transactionRef,
+          paid_at: s.paidAt ?? null,
+        }))
+      );
+      order.paymentSplits = createdSplits;
+    }
+
     const nextData: PlatformData = {
       ...data,
       orders: [order, ...data.orders.filter((o) => o.id !== order.id)],
+      orderPaymentSplits:
+        createdSplits.length > 0
+          ? [...createdSplits, ...(data.orderPaymentSplits ?? [])]
+          : data.orderPaymentSplits ?? [],
     };
     return { data: nextData, order };
   },
@@ -2079,6 +2922,294 @@ export const dataService = {
         deliveryAddress: undefined,
       },
       restaurant,
+    };
+  },
+
+  async updateOrderTrackingAsync(
+    data: PlatformData,
+    restaurantId: string,
+    orderId: string,
+    patch: OrderTrackingPatch
+  ): Promise<PlatformData> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    const client = getSupabaseClient();
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/orders/${encodeURIComponent(orderId)}/tracking`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(patch),
+      }
+    );
+
+    const payload = (await res.json().catch(() => null)) as
+      | { order?: Order; error?: string; code?: string }
+      | null;
+
+    if (!res.ok) {
+      throw new Error(payload?.error || 'Unable to update rider tracking.');
+    }
+
+    if (payload?.order) {
+      const updatedOrder = payload.order;
+      const next: PlatformData = {
+        ...data,
+        orders: data.orders.map((o) =>
+          o.id === orderId && o.restaurantId === restaurantId ? updatedOrder : o
+        ),
+      };
+      if (!client) {
+        this.savePlatformData(next);
+      }
+      return next;
+    }
+
+    return this.updateOrderTracking(data, restaurantId, orderId, patch);
+  },
+
+  async fetchOrderTracking(
+    orderId: string,
+    token: string
+  ): Promise<
+    | { ok: true; tracking: PublicTrackingPayload }
+    | { ok: false; status: number; code?: string; error: string }
+  > {
+    const cleanOrderId = (orderId || '').trim();
+    const cleanToken = (token || '').trim();
+    if (!cleanOrderId || !cleanToken) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'MISSING_TRACKING_TOKEN',
+        error: 'Tracking token missing.',
+      };
+    }
+
+    try {
+      const res = await fetch(
+        `/api/orders/${encodeURIComponent(cleanOrderId)}/tracking?token=${encodeURIComponent(cleanToken)}`,
+        { cache: 'no-store' }
+      );
+      const body = (await res.json().catch(() => null)) as
+        | { tracking?: PublicTrackingPayload; error?: string; code?: string }
+        | null;
+
+      if (!res.ok || !body?.tracking) {
+        return {
+          ok: false,
+          status: res.status,
+          code: body?.code,
+          error: body?.error || 'Tracking details unavailable.',
+        };
+      }
+      return { ok: true, tracking: body.tracking };
+    } catch {
+      return {
+        ok: false,
+        status: 500,
+        code: 'NETWORK_ERROR',
+        error: 'Unable to reach tracking service.',
+      };
+    }
+  },
+
+  async fetchOrderSplits(
+    orderId: string,
+    token?: string,
+    authToken?: string
+  ): Promise<
+    | { ok: true; summary: OrderSplitSummary }
+    | { ok: false; status: number; code?: string; error: string }
+  > {
+    const cleanOrderId = (orderId || '').trim();
+    const cleanToken = (token || '').trim();
+    if (!cleanOrderId) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_ORDER_ID',
+        error: 'Order identifier is required.',
+      };
+    }
+    try {
+      const headers: Record<string, string> = {};
+      if (authToken) headers.Authorization = `Bearer ${authToken}`;
+      const query = cleanToken ? `?token=${encodeURIComponent(cleanToken)}` : '';
+      const res = await fetch(
+        `/api/orders/${encodeURIComponent(cleanOrderId)}/splits${query}`,
+        { cache: 'no-store', headers }
+      );
+      const body = (await res.json().catch(() => null)) as
+        | { summary?: OrderSplitSummary; error?: string; code?: string }
+        | null;
+      if (!res.ok || !body?.summary) {
+        return {
+          ok: false,
+          status: res.status,
+          code: body?.code,
+          error: body?.error || 'Split details unavailable.',
+        };
+      }
+      return { ok: true, summary: body.summary };
+    } catch {
+      return {
+        ok: false,
+        status: 500,
+        code: 'NETWORK_ERROR',
+        error: 'Unable to reach split payments service.',
+      };
+    }
+  },
+
+  async createOrderSplitsAsync(
+    data: PlatformData,
+    params: {
+      order: Order;
+      splitMode: SplitMode;
+      splitCount?: number;
+      guestAssignments?: Array<{
+        label: string;
+        itemIndices: number[];
+        paymentMethod?: SplitPaymentMethod;
+      }>;
+      legs?: Array<{
+        label?: string;
+        paymentMethod: SplitPaymentMethod;
+        amount: number;
+        status?: 'pending' | 'paid' | 'failed';
+        transactionRef?: string;
+      }>;
+      token?: string;
+      actor?: 'guest' | 'staff';
+      authToken?: string;
+    }
+  ): Promise<{ data: PlatformData; summary: OrderSplitSummary }> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (params.authToken) headers.Authorization = `Bearer ${params.authToken}`;
+
+    const res = await fetch(
+      `/api/orders/${encodeURIComponent(params.order.id)}/splits`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          restaurantId: params.order.restaurantId,
+          token: params.token || params.order.publicBillToken,
+          splitMode: params.splitMode,
+          splitCount: params.splitCount,
+          guestAssignments: params.guestAssignments,
+          legs: params.legs,
+          actor: params.actor,
+        }),
+      }
+    );
+    const body = (await res.json().catch(() => null)) as
+      | { summary?: OrderSplitSummary; error?: string }
+      | null;
+    if (!res.ok || !body?.summary) {
+      throw new Error(body?.error || 'Unable to create bill split.');
+    }
+
+    const mappedSplits: OrderPaymentSplit[] = body.summary.splits.map((s) => ({
+      ...s,
+      orderId: params.order.id,
+      restaurantId: params.order.restaurantId,
+      createdAt: new Date().toISOString(),
+    }));
+    const otherSplits = (data.orderPaymentSplits ?? []).filter(
+      (s) => s.orderId !== params.order.id
+    );
+    const nextOrders = data.orders.map((o) =>
+      o.id === params.order.id ? { ...o, paymentSplits: mappedSplits } : o
+    );
+    const nextData: PlatformData = {
+      ...data,
+      orders: nextOrders,
+      orderPaymentSplits: [...mappedSplits, ...otherSplits],
+    };
+    if (!getSupabaseClient()) {
+      this.savePlatformData(nextData);
+    }
+    return { data: nextData, summary: body.summary };
+  },
+
+  async payOrderSplitAsync(
+    data: PlatformData,
+    params: {
+      order: Order;
+      splitId: string;
+      paymentMethod: SplitPaymentMethod;
+      transactionRef?: string;
+      token?: string;
+      actor?: 'guest' | 'staff';
+      authToken?: string;
+    }
+  ): Promise<{ data: PlatformData; summary: OrderSplitSummary; orderSettled: boolean }> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (params.authToken) headers.Authorization = `Bearer ${params.authToken}`;
+
+    const res = await fetch(
+      `/api/orders/${encodeURIComponent(params.order.id)}/splits/${encodeURIComponent(params.splitId)}/pay`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          restaurantId: params.order.restaurantId,
+          token: params.token || params.order.publicBillToken,
+          paymentMethod: params.paymentMethod,
+          transactionRef: params.transactionRef,
+          actor: params.actor,
+        }),
+      }
+    );
+    const body = (await res.json().catch(() => null)) as
+      | { summary?: OrderSplitSummary; orderSettled?: boolean; error?: string }
+      | null;
+    if (!res.ok || !body?.summary) {
+      throw new Error(body?.error || 'Unable to settle payment share.');
+    }
+
+    const mappedSplits: OrderPaymentSplit[] = body.summary.splits.map((s) => ({
+      ...s,
+      orderId: params.order.id,
+      restaurantId: params.order.restaurantId,
+      createdAt: new Date().toISOString(),
+    }));
+    const otherSplits = (data.orderPaymentSplits ?? []).filter(
+      (s) => s.orderId !== params.order.id
+    );
+    const orderSettled = Boolean(body.orderSettled || body.summary.allPaid);
+    const nextOrders = data.orders.map((o) =>
+      o.id === params.order.id
+        ? {
+            ...o,
+            paymentSplits: mappedSplits,
+            paymentStatus: orderSettled ? ('paid' as const) : o.paymentStatus,
+          }
+        : o
+    );
+    const nextData: PlatformData = {
+      ...data,
+      orders: nextOrders,
+      orderPaymentSplits: [...mappedSplits, ...otherSplits],
+    };
+    if (!getSupabaseClient()) {
+      this.savePlatformData(nextData);
+    }
+    return {
+      data: nextData,
+      summary: summarizeOrderSplits(params.order.id, params.order.grandTotal, mappedSplits),
+      orderSettled,
     };
   },
 
@@ -2304,6 +3435,15 @@ export const dataService = {
     restaurantId: string,
     tableNumberRaw: string
   ): Promise<{ data: PlatformData; table: RestaurantTable }> {
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const dineInFeature = resolveEffectiveFeature(
+      'channel_qr_dinein',
+      rest?.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurantId)
+    );
+    if (!dineInFeature.effective) {
+      throw new Error('QR Code Dine-In & Pay-at-Table is currently turned OFF for this restaurant.');
+    }
     const client = getSupabaseClient();
     if (!client) {
       return this.createRestaurantTable(data, restaurantId, tableNumberRaw);
@@ -2344,6 +3484,15 @@ export const dataService = {
     restaurantId: string,
     tableId: string
   ): Promise<{ data: PlatformData; table: RestaurantTable | null }> {
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const dineInFeature = resolveEffectiveFeature(
+      'channel_qr_dinein',
+      rest?.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurantId)
+    );
+    if (!dineInFeature.effective) {
+      throw new Error('QR Code Dine-In & Pay-at-Table is currently turned OFF for this restaurant.');
+    }
     const client = getSupabaseClient();
     if (!client) {
       return this.regenerateTableToken(data, restaurantId, tableId);
@@ -2376,6 +3525,15 @@ export const dataService = {
     tableId: string,
     isActive: boolean
   ): Promise<PlatformData> {
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const dineInFeature = resolveEffectiveFeature(
+      'channel_qr_dinein',
+      rest?.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurantId)
+    );
+    if (!dineInFeature.effective) {
+      throw new Error('QR Code Dine-In & Pay-at-Table is currently turned OFF for this restaurant.');
+    }
     const client = getSupabaseClient();
     if (!client) {
       return this.toggleTableActive(data, restaurantId, tableId, isActive);
@@ -2403,6 +3561,15 @@ export const dataService = {
     restaurantId: string,
     tableId: string
   ): Promise<PlatformData> {
+    const rest = data.restaurants.find((r) => r.id === restaurantId);
+    const dineInFeature = resolveEffectiveFeature(
+      'channel_qr_dinein',
+      rest?.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurantId)
+    );
+    if (!dineInFeature.effective) {
+      throw new Error('QR Code Dine-In & Pay-at-Table is currently turned OFF for this restaurant.');
+    }
     const client = getSupabaseClient();
     if (!client) {
       return this.deleteRestaurantTable(data, restaurantId, tableId);
@@ -2540,6 +3707,285 @@ export const dataService = {
     return () => {
       data.subscription.unsubscribe();
     };
+  },
+
+  // ---------------------------------------------------------------------------
+  // Module #2: Plan Defaults & Per-Tenant Feature Overrides (core_feature_flags)
+  // ---------------------------------------------------------------------------
+  getTenantFeatureOverridesMap(
+    data: PlatformData,
+    restaurantId: string
+  ): Record<string, boolean> {
+    return overridesArrayToMap(data.tenantFeatureOverrides, restaurantId);
+  },
+
+  /**
+   * Pure soft-disable update in Demo Mode / localStorage.
+   * Only updates planTier and tenantFeatureOverrides — never touches orders,
+   * menu items, categories, tables, or restaurant settings.
+   */
+  updateTenantFeaturesLocal(
+    data: PlatformData,
+    restaurantId: string,
+    patch: { planTier?: PlanTier; overrides?: Record<string, boolean | null> }
+  ): PlatformData {
+    const nextRestaurants =
+      patch.planTier !== undefined
+        ? data.restaurants.map((r) =>
+            r.id === restaurantId
+              ? { ...r, planTier: normalizePlanTier(patch.planTier, r.planTier ?? 'growth') }
+              : r
+          )
+        : data.restaurants;
+
+    const nextOverrides =
+      patch.overrides !== undefined
+        ? applyFeatureOverridesPatch(
+            data.tenantFeatureOverrides ?? [],
+            restaurantId,
+            patch.overrides
+          )
+        : data.tenantFeatureOverrides ?? [];
+
+    const nextData: PlatformData = {
+      ...data,
+      restaurants: nextRestaurants,
+      tenantFeatureOverrides: nextOverrides,
+    };
+    this.savePlatformData(nextData);
+    return nextData;
+  },
+
+  async updateTenantFeaturesAsync(
+    data: PlatformData,
+    restaurantId: string,
+    patch: {
+      planTier?: PlanTier;
+      overrides?: Record<string, boolean | null>;
+      cascadeEnableParents?: boolean;
+    }
+  ): Promise<{
+    data: PlatformData;
+    autoEnabledParents: FeatureKey[];
+    softDisabledChildren: FeatureKey[];
+  }> {
+    const client = getSupabaseClient();
+    if (!client) {
+      const currentRest = data.restaurants.find((r) => r.id === restaurantId);
+      const currentPlan = normalizePlanTier(currentRest?.planTier, 'growth');
+      const currentOverrides = overridesArrayToMap(
+        data.tenantFeatureOverrides,
+        restaurantId
+      );
+      const nextPlan = patch.planTier ?? currentPlan;
+      const finalPatch: Record<string, boolean | null> = { ...(patch.overrides ?? {}) };
+      const autoEnabled = new Set<FeatureKey>();
+
+      let guard = 0;
+      while (guard < 20) {
+        guard += 1;
+        const missing = findMissingParentDependencies(
+          nextPlan,
+          currentOverrides,
+          finalPatch
+        );
+        if (!missing) break;
+        if (!patch.cascadeEnableParents) {
+          const err = new Error('Required parent feature(s) are currently disabled.') as Error & {
+            code?: string;
+            featureKey?: FeatureKey;
+            missingParents?: FeatureKey[];
+            status?: number;
+          };
+          err.code = 'MISSING_PARENT_DEPENDENCIES';
+          err.featureKey = missing.featureKey;
+          err.missingParents = missing.missingParents;
+          err.status = 409;
+          throw err;
+        }
+        for (const parent of getRequiredAncestors(missing.featureKey)) {
+          if (missing.missingParents.includes(parent)) {
+            const def = getFeatureDefinition(parent);
+            if (!def?.isCoreAlwaysOn) {
+              finalPatch[parent] = true;
+              autoEnabled.add(parent);
+            }
+          }
+        }
+      }
+
+      const softDisabledChildren = findSoftDisabledChildren(
+        nextPlan,
+        currentOverrides,
+        finalPatch
+      );
+      const nextData = this.updateTenantFeaturesLocal(data, restaurantId, {
+        planTier: patch.planTier,
+        overrides: finalPatch,
+      });
+      return {
+        data: nextData,
+        autoEnabledParents: Array.from(autoEnabled),
+        softDisabledChildren,
+      };
+    }
+
+    const session = await this.getSession();
+    const accessToken = session?.access_token;
+    if (!accessToken) {
+      throw new Error('Super Admin sign-in is required to update feature flags.');
+    }
+
+    const res = await fetch(
+      `/api/admin/tenants/${encodeURIComponent(restaurantId)}/features`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify(patch),
+      }
+    );
+
+    const payload = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      featureKey?: FeatureKey;
+      missingParents?: FeatureKey[];
+      planTier?: PlanTier;
+      overrides?: Record<string, boolean>;
+      autoEnabledParents?: FeatureKey[];
+      softDisabledChildren?: FeatureKey[];
+    };
+
+    if (!res.ok) {
+      const err = new Error(
+        payload.error || `Failed to update feature flags (HTTP ${res.status}).`
+      ) as Error & {
+        code?: string;
+        featureKey?: FeatureKey;
+        missingParents?: FeatureKey[];
+        status?: number;
+      };
+      err.code = payload.code;
+      err.featureKey = payload.featureKey;
+      err.missingParents = payload.missingParents;
+      err.status = res.status;
+      throw err;
+    }
+
+    const nextPlanTier = normalizePlanTier(
+      payload.planTier ?? patch.planTier,
+      data.restaurants.find((r) => r.id === restaurantId)?.planTier ?? 'growth'
+    );
+    const nextRestaurants = data.restaurants.map((r) =>
+      r.id === restaurantId ? { ...r, planTier: nextPlanTier } : r
+    );
+    const otherOverrides = (data.tenantFeatureOverrides ?? []).filter(
+      (row) => (row.restaurantId || row.tenantId) !== restaurantId
+    );
+    const nowIso = new Date().toISOString();
+    const refreshedRows: TenantFeatureOverride[] = Object.entries(
+      payload.overrides ?? {}
+    ).map(([featureKey, isEnabled]) => ({
+      id: `tfo_${restaurantId}_${featureKey}`,
+      restaurantId,
+      tenantId: restaurantId,
+      featureKey,
+      isEnabled: Boolean(isEnabled),
+      updatedBy: session?.user?.id ?? null,
+      updatedAt: nowIso,
+    }));
+
+    return {
+      data: {
+        ...data,
+        restaurants: nextRestaurants,
+        tenantFeatureOverrides: [...otherOverrides, ...refreshedRows],
+      },
+      autoEnabledParents: Array.isArray(payload.autoEnabledParents)
+        ? payload.autoEnabledParents
+        : [],
+      softDisabledChildren: Array.isArray(payload.softDisabledChildren)
+        ? payload.softDisabledChildren
+        : [],
+    };
+  },
+
+  // ---------------------------------------------------------------------------
+  // Module #6: Super Admin Audit Logs & Billing Status Local Helpers
+  // ---------------------------------------------------------------------------
+  appendAuditLogLocal(
+    data: PlatformData,
+    entry: Omit<SuperAdminAuditLog, 'id' | 'createdAt'> & {
+      id?: string;
+      createdAt?: string;
+    }
+  ): PlatformData {
+    const log: SuperAdminAuditLog = {
+      id: entry.id || generateId('audit'),
+      restaurantId: entry.restaurantId,
+      actorId: entry.actorId || 'local_super_admin',
+      action: entry.action,
+      reason: entry.reason || '',
+      metadata: entry.metadata ?? {},
+      createdAt: entry.createdAt || new Date().toISOString(),
+    };
+    const nextData: PlatformData = {
+      ...data,
+      superadminAuditLogs: [log, ...(data.superadminAuditLogs ?? [])].slice(0, 500),
+    };
+    this.savePlatformData(nextData);
+    return nextData;
+  },
+
+  updateBillingStatusLocal(
+    data: PlatformData,
+    restaurantId: string,
+    params: {
+      billingStatus: BillingStatus;
+      reason?: string;
+      actorId?: string;
+      auditLog?: SuperAdminAuditLog;
+    }
+  ): PlatformData {
+    const nowIso = new Date().toISOString();
+    const cleanReason = (params.reason ?? '').trim();
+    const actorId = params.actorId || 'local_super_admin';
+    const nextRestaurants = data.restaurants.map((r) => {
+      if (r.id !== restaurantId) return r;
+      return {
+        ...r,
+        billingStatus: params.billingStatus,
+        suspendedReason:
+          params.billingStatus === 'active' ? '' : cleanReason,
+        suspendedAt: params.billingStatus === 'suspended' ? nowIso : null,
+        suspendedBy: params.billingStatus === 'suspended' ? actorId : '',
+      };
+    });
+    const log: SuperAdminAuditLog = params.auditLog ?? {
+      id: generateId('audit'),
+      restaurantId,
+      actorId,
+      action: auditActionForBillingStatus(params.billingStatus),
+      reason:
+        cleanReason ||
+        (params.billingStatus === 'active'
+          ? 'Restaurant billing reactivated'
+          : params.billingStatus === 'past_due'
+            ? 'Marked payment past due (grace period)'
+            : 'Suspended by Super Admin'),
+      metadata: { nextStatus: params.billingStatus },
+      createdAt: nowIso,
+    };
+    const nextData: PlatformData = {
+      ...data,
+      restaurants: nextRestaurants,
+      superadminAuditLogs: [log, ...(data.superadminAuditLogs ?? [])].slice(0, 500),
+    };
+    this.savePlatformData(nextData);
+    return nextData;
   },
 };
 

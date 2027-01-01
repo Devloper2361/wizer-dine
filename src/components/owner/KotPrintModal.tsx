@@ -10,6 +10,7 @@ import {
   formatOrderTime,
   formatOrderType,
 } from '@/src/lib/billing';
+import { formatScheduledSlotLabel } from '@/src/lib/pickupSlots';
 import type { Order, Restaurant } from '@/src/types';
 
 interface KotPrintModalProps {
@@ -101,17 +102,40 @@ export function KotPrintModal({ order, restaurant, onClose }: KotPrintModalProps
                   TABLE {order.tableNumber}
                 </div>
               )}
+              {order.orderType === 'pickup' && order.isScheduled && order.scheduledFor && (
+                <div className="text-[11px] font-bold border border-slate-900 bg-slate-100 text-slate-950 px-2 py-0.5 mt-1">
+                  PRE-ORDER • {formatScheduledSlotLabel(order.scheduledFor).toUpperCase()}
+                </div>
+              )}
+              {order.orderType === 'pickup' && order.pickupCode && (
+                <div className="text-[12px] font-bold bg-slate-900 text-white px-2 py-0.5 inline-block mt-1 tabular-nums">
+                  PICKUP CODE: {order.pickupCode}
+                </div>
+              )}
               <div className="text-[11px] text-slate-800 pt-0.5">
                 Guest: {order.customerName}
               </div>
               <div className="text-[11px] text-slate-700">
                 Phone: {order.customerPhone}
               </div>
-              {order.orderType === 'delivery' && order.deliveryAddress && (
-                <div className="text-[11px] text-slate-700">
-                  Addr: {order.deliveryAddress}
-                </div>
-              )}
+              {order.orderType === 'delivery' &&
+                (order.deliveryAddress ||
+                  order.deliveryLandmark ||
+                  order.deliveryPincode ||
+                  order.deliveryInstructions) && (
+                  <div className="text-[11px] text-slate-700 space-y-0.5">
+                    {order.deliveryAddress && <div>Addr: {order.deliveryAddress}</div>}
+                    {order.deliveryLandmark && <div>Landmark: {order.deliveryLandmark}</div>}
+                    {order.deliveryPincode && (
+                      <div className="tabular-nums">PIN: {order.deliveryPincode}</div>
+                    )}
+                    {order.deliveryInstructions && (
+                      <div className="px-1.5 py-0.5 border border-slate-900 font-bold text-slate-950">
+                        DELIVERY NOTE: {order.deliveryInstructions}
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
 
             {/* Items */}

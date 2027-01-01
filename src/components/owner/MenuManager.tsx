@@ -10,8 +10,23 @@ import {
   FolderPlus,
   UtensilsCrossed,
   Upload,
+  Flame,
+  Package,
+  ShieldAlert,
+  PauseCircle,
+  Leaf,
 } from 'lucide-react';
 import { formatINR } from '@/src/lib/billing';
+import {
+  ALLERGENS,
+  ALLERGEN_LABELS,
+  DIETARY_TAGS,
+  DIETARY_TAG_LABELS,
+  SPICE_LEVELS,
+  SPICE_LEVEL_LABELS,
+  computeComboSavings,
+} from '@/src/lib/dynamicMenu';
+import { getSupabaseClient } from '@/src/lib/supabase';
 import {
   FoodTypeBadge,
   ImageUploadField,
@@ -19,12 +34,16 @@ import {
 } from '@/src/components/shared/FoodIndicators';
 import { CsvMenuImportModal } from '@/src/components/owner/CsvMenuImportModal';
 import type {
+  Allergen,
   BulkMenuImportItem,
   Category,
+  ComboItem,
+  DietaryTag,
   MenuItem,
   MenuItemAddon,
   MenuItemVariant,
   Restaurant,
+  SpiceLevel,
 } from '@/src/types';
 
 interface MenuManagerProps {
@@ -32,6 +51,7 @@ interface MenuManagerProps {
   categories: Category[];
   menuItems: MenuItem[];
   cloudMode?: boolean;
+  menuDynamicEnabled?: boolean;
   onUploadAsset?: (
     file: File,
     restaurantId: string,
@@ -54,6 +74,7 @@ export function MenuManager({
   categories,
   menuItems,
   cloudMode = false,
+  menuDynamicEnabled = true,
   onUploadAsset,
   onCreateCategory,
   onUpdateCategory,
@@ -84,6 +105,13 @@ export function MenuManager({
   const [itemInStock, setItemInStock] = useState(true);
   const [itemVariants, setItemVariants] = useState<MenuItemVariant[]>([]);
   const [itemAddons, setItemAddons] = useState<MenuItemAddon[]>([]);
+  const [itemDietaryTags, setItemDietaryTags] = useState<DietaryTag[]>([]);
+  const [itemAllergens, setItemAllergens] = useState<Allergen[]>([]);
+  const [itemSpiceLevel, setItemSpiceLevel] = useState<SpiceLevel>('none');
+  const [itemIsCombo, setItemIsCombo] = useState(false);
+  const [itemComboItems, setItemComboItems] = useState<ComboItem[]>([]);
+  const [itemCompareAtPrice, setItemCompareAtPrice] = useState('');
+  const [stockFeedback, setStockFeedback] = useState<string>('');
   const [itemError, setItemError] = useState('');
 
   // Delete confirmation state
@@ -127,6 +155,44 @@ export function MenuManager({
     });
   }, [menuItems, selectedCategoryId, searchQuery]);
 
+  const syncDynamicPatchToServer = async (
+    itemId: string,
+    patch: Record<string, unknown>
+  ) => {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cloudMode) {
+        const supabase = getSupabaseClient();
+        const sessionRes = supabase ? await supabase.auth.getSession() : null;
+        const token = sessionRes?.data?.session?.access_token;
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+      }
+      await fetch(
+        `/api/owner/tenants/${encodeURIComponent(restaurant.id)}/menu/${encodeURIComponent(itemId)}/dynamic`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify(patch),
+        }
+      );
+    } catch {
+      // Non-fatal in Local Prototype Mode; optimistic UI state already updated
+    }
+  };
+
+  const handleQuickToggleStock = (item: MenuItem) => {
+    if (!menuDynamicEnabled) return;
+    const nextInStock = !item.inStock;
+    onUpdateMenuItem(item.id, { inStock: nextInStock });
+    setStockFeedback(
+      `${item.name} marked ${nextInStock ? 'In Stock' : 'Sold Out'}.`
+    );
+    window.setTimeout(() => setStockFeedback(''), 2500);
+    void syncDynamicPatchToServer(item.id, { inStock: nextInStock });
+  };
+
   const openAddDish = () => {
     setEditingItem(null);
     setItemName('');
@@ -142,6 +208,12 @@ export function MenuManager({
     setItemInStock(true);
     setItemVariants([]);
     setItemAddons([]);
+    setItemDietaryTags(['veg']);
+    setItemAllergens([]);
+    setItemSpiceLevel('none');
+    setItemIsCombo(false);
+    setItemComboItems([]);
+    setItemCompareAtPrice('');
     setItemError('');
     setItemModalOpen(true);
   };
@@ -157,6 +229,14 @@ export function MenuManager({
     setItemInStock(item.inStock);
     setItemVariants((item.variants ?? []).map((v) => ({ ...v })));
     setItemAddons((item.addons ?? []).map((a) => ({ ...a })));
+    setItemDietaryTags(item.dietaryTags ? [...item.dietaryTags] : item.isVeg ? ['veg'] : ['non_veg']);
+    setItemAllergens(item.allergens ? [...item.allergens] : []);
+    setItemSpiceLevel(item.spiceLevel ?? 'none');
+    setItemIsCombo(Boolean(item.isCombo));
+    setItemComboItems((item.comboItems ?? []).map((ci) => ({ ...ci })));
+    setItemCompareAtPrice(
+      item.compareAtPrice && item.compareAtPrice > 0 ? String(item.compareAtPrice) : ''
+    );
     setItemError('');
     setItemModalOpen(true);
   };
@@ -177,6 +257,18 @@ export function MenuManager({
     setEditingCategoryName('');
   };
 
+  const toggleItemDietaryTag = (tag: DietaryTag) => {
+    setItemDietaryTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const toggleItemAllergen = (allergen: Allergen) => {
+    setItemAllergens((prev) =>
+      prev.includes(allergen) ? prev.filter((a) => a !== allergen) : [...prev, allergen]
+    );
+  };
+
   const handleSaveDish = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = itemName.trim();
@@ -194,12 +286,38 @@ export function MenuManager({
       return;
     }
 
+    if (!menuDynamicEnabled && editingItem) {
+      // Soft-disable: preserve all saved dynamic menu attributes untouched when editing basic fields
+      onUpdateMenuItem(editingItem.id, {
+        name: trimmedName,
+        description: itemDesc.trim(),
+        price: parsedPrice,
+        categoryId: itemCategoryId,
+        imageUrl: itemImageUrl.trim(),
+        isVeg: itemIsVeg,
+      });
+      setItemModalOpen(false);
+      return;
+    }
+
     const cleanVariants = itemVariants
       .map((v) => ({ name: v.name.trim(), price: Number(v.price) }))
       .filter((v) => v.name && Number.isFinite(v.price) && v.price > 0);
     const cleanAddons = itemAddons
       .map((a) => ({ name: a.name.trim(), price: Number(a.price) }))
       .filter((a) => a.name && Number.isFinite(a.price) && a.price >= 0);
+    const cleanComboItems = itemComboItems
+      .map((ci) => ({
+        ...(ci.menuItemId ? { menuItemId: ci.menuItemId } : {}),
+        name: ci.name.trim(),
+        quantity: Math.max(1, Math.floor(Number(ci.quantity) || 1)),
+      }))
+      .filter((ci) => ci.name);
+    const parsedCompareAt = Number(itemCompareAtPrice);
+    const safeCompareAt =
+      itemIsCombo && Number.isFinite(parsedCompareAt) && parsedCompareAt > 0
+        ? Math.round(parsedCompareAt * 100) / 100
+        : 0;
 
     const payload = {
       name: trimmedName,
@@ -208,21 +326,78 @@ export function MenuManager({
       categoryId: itemCategoryId,
       imageUrl: itemImageUrl.trim(),
       isVeg: itemIsVeg,
-      inStock: itemInStock,
+      inStock: menuDynamicEnabled ? itemInStock : true,
       variants: cleanVariants.length > 0 ? cleanVariants : undefined,
       addons: cleanAddons.length > 0 ? cleanAddons : undefined,
+      dietaryTags: menuDynamicEnabled ? itemDietaryTags : undefined,
+      allergens: menuDynamicEnabled ? itemAllergens : undefined,
+      spiceLevel: menuDynamicEnabled ? itemSpiceLevel : undefined,
+      isCombo: menuDynamicEnabled ? itemIsCombo : false,
+      comboItems: menuDynamicEnabled && itemIsCombo ? cleanComboItems : [],
+      compareAtPrice: menuDynamicEnabled && itemIsCombo ? safeCompareAt : 0,
     };
 
     if (editingItem) {
       onUpdateMenuItem(editingItem.id, payload);
+      if (menuDynamicEnabled) {
+        void syncDynamicPatchToServer(editingItem.id, {
+          inStock: payload.inStock,
+          dietaryTags: itemDietaryTags,
+          allergens: itemAllergens,
+          spiceLevel: itemSpiceLevel,
+          variants: cleanVariants,
+          addons: cleanAddons,
+          isCombo: itemIsCombo,
+          comboItems: itemIsCombo ? cleanComboItems : [],
+          compareAtPrice: itemIsCombo ? safeCompareAt : 0,
+        });
+      }
     } else {
       onCreateMenuItem(payload);
     }
     setItemModalOpen(false);
   };
 
+  const comboMenuCandidates = useMemo(
+    () =>
+      menuItems.filter(
+        (m) => !m.isCombo && (!editingItem || m.id !== editingItem.id)
+      ),
+    [menuItems, editingItem]
+  );
+
+  const liveComboSavings = useMemo(
+    () => computeComboSavings(Number(itemPrice) || 0, Number(itemCompareAtPrice) || 0),
+    [itemPrice, itemCompareAtPrice]
+  );
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="space-y-4">
+      {!menuDynamicEnabled && (
+        <div
+          data-testid="menu-dynamic-disabled-banner"
+          className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-2.5 text-xs font-medium text-amber-950"
+        >
+          <PauseCircle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />
+          <span>
+            <strong>Smart Dynamic Menu is turned OFF by Platform Admin.</strong>{' '}
+            Your menu runs as a standard static menu. All saved allergens, dietary tags,
+            spice levels, combo bundles, variants, add-ons, and stock settings are safely
+            preserved and will return automatically when re-enabled.
+          </span>
+        </div>
+      )}
+
+      {menuDynamicEnabled && stockFeedback && (
+        <div
+          data-testid="stock-toggle-toast"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900"
+        >
+          {stockFeedback}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Categories Rail */}
       <aside className="lg:col-span-4 xl:col-span-3 bg-white border border-zinc-200/70 shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between gap-2">
@@ -457,15 +632,29 @@ export function MenuManager({
                     />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <FoodTypeBadge isVeg={item.isVeg} size="sm" />
                       <h3
                         className={`text-sm font-semibold truncate ${
-                          item.inStock ? 'text-zinc-900' : 'text-zinc-500'
+                          !menuDynamicEnabled || item.inStock
+                            ? 'text-zinc-900'
+                            : 'text-zinc-500'
                         }`}
                       >
                         {item.name}
                       </h3>
+                      {menuDynamicEnabled && item.isCombo && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300/70 text-[10px] font-bold">
+                          <Package className="w-2.5 h-2.5" />
+                          Combo
+                        </span>
+                      )}
+                      {menuDynamicEnabled && item.spiceLevel && item.spiceLevel !== 'none' && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200/70 text-[10px] font-semibold capitalize">
+                          <Flame className="w-2.5 h-2.5" />
+                          {item.spiceLevel}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-zinc-500 line-clamp-2 mt-0.5 leading-relaxed">
                       {item.description || 'No description added.'}
@@ -476,7 +665,7 @@ export function MenuManager({
                       </span>
                       <span aria-hidden="true" className="text-zinc-300">·</span>
                       <span>{categoryMap[item.categoryId] || 'Uncategorized'}</span>
-                      {(item.variants?.length || 0) > 0 && (
+                      {menuDynamicEnabled && (item.variants?.length || 0) > 0 && (
                         <>
                           <span aria-hidden="true" className="text-zinc-300">·</span>
                           <span className="text-zinc-600 font-medium tabular-nums">
@@ -484,11 +673,21 @@ export function MenuManager({
                           </span>
                         </>
                       )}
-                      {(item.addons?.length || 0) > 0 && (
+                      {menuDynamicEnabled && (item.addons?.length || 0) > 0 && (
                         <>
                           <span aria-hidden="true" className="text-zinc-300">·</span>
                           <span className="text-zinc-600 font-medium tabular-nums">
                             {item.addons!.length} {item.addons!.length === 1 ? 'add-on' : 'add-ons'}
+                          </span>
+                        </>
+                      )}
+                      {menuDynamicEnabled && (item.allergens?.length || 0) > 0 && (
+                        <>
+                          <span aria-hidden="true" className="text-zinc-300">·</span>
+                          <span className="text-rose-700 font-medium inline-flex items-center gap-0.5">
+                            <ShieldAlert className="w-3 h-3" />
+                            {item.allergens!.length}{' '}
+                            {item.allergens!.length === 1 ? 'allergen' : 'allergens'}
                           </span>
                         </>
                       )}
@@ -498,22 +697,37 @@ export function MenuManager({
 
                 {/* Controls */}
                 <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pl-[80px] sm:pl-0">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateMenuItem(item.id, { inStock: !item.inStock })}
-                    aria-label={
-                      item.inStock
-                        ? `Mark ${item.name} out of stock`
-                        : `Mark ${item.name} in stock`
-                    }
-                    className={`h-8 px-3 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
-                      item.inStock
-                        ? 'border-emerald-200/80 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                        : 'border-zinc-200/80 bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
-                    }`}
-                  >
-                    {item.inStock ? 'In Stock' : 'Out of Stock'}
-                  </button>
+                  {menuDynamicEnabled && (
+                    <button
+                      type="button"
+                      data-testid={`stock-toggle-${item.id}`}
+                      onClick={() => handleQuickToggleStock(item)}
+                      aria-pressed={item.inStock}
+                      aria-label={
+                        item.inStock
+                          ? `Mark ${item.name} sold out`
+                          : `Mark ${item.name} in stock`
+                      }
+                      className={`h-8 px-2.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
+                        item.inStock
+                          ? 'border-emerald-200/90 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'border-rose-200/90 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                      }`}
+                    >
+                      <span
+                        className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                          item.inStock ? 'bg-emerald-600' : 'bg-rose-400'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform ${
+                            item.inStock ? 'translate-x-3.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </span>
+                      {item.inStock ? 'In Stock' : 'Sold Out'}
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -671,20 +885,29 @@ export function MenuManager({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <span className="block text-xs font-medium text-slate-700">Availability</span>
-                  <button
-                    type="button"
-                    onClick={() => setItemInStock((v) => !v)}
-                    className={`w-full h-10 px-3 rounded-lg border text-xs font-medium transition-colors ${
-                      itemInStock
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-300 bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    {itemInStock ? 'In Stock (Orderable)' : 'Out of Stock'}
-                  </button>
-                </div>
+                {menuDynamicEnabled ? (
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-medium text-slate-700">Availability</span>
+                    <button
+                      type="button"
+                      onClick={() => setItemInStock((v) => !v)}
+                      className={`w-full h-10 px-3 rounded-lg border text-xs font-medium transition-colors ${
+                        itemInStock
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {itemInStock ? 'In Stock (Orderable)' : 'Sold Out'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-medium text-slate-700">Availability</span>
+                    <div className="h-10 px-3 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500 flex items-center">
+                      Saved stock preserved
+                    </div>
+                  </div>
+                )}
               </div>
 
               <ImageUploadField
@@ -701,141 +924,409 @@ export function MenuManager({
                 }
               />
 
-              {/* Variants Editor */}
-              <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-900">
-                      Variants / Portions (Optional)
-                    </span>
-                    <span className="block text-[11px] text-slate-500">
-                      e.g. Half (₹180), Full (₹320)
-                    </span>
+              {menuDynamicEnabled ? (
+                <>
+                  {/* Dietary Tags */}
+                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                    <div className="flex items-center gap-1.5">
+                      <Leaf className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-xs font-semibold text-slate-900">
+                        Dietary Tags
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {DIETARY_TAGS.map((tag) => {
+                        const selected = itemDietaryTags.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            data-testid={`modal-dietary-${tag}`}
+                            onClick={() => toggleItemDietaryTag(tag)}
+                            aria-pressed={selected}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                              selected
+                                ? 'bg-emerald-700 text-white border-emerald-700'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {DIETARY_TAG_LABELS[tag]}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setItemVariants((prev) => [...prev, { name: '', price: Number(itemPrice) || 199 }])
-                    }
-                    data-testid="add-variant-row-button"
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Plus className="w-3 h-3" />
-                    Add Variant
-                  </button>
+
+                  {/* Allergens */}
+                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                    <div className="flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
+                      <span className="text-xs font-semibold text-slate-900">
+                        Allergens Present
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ALLERGENS.map((allergen) => {
+                        const selected = itemAllergens.includes(allergen);
+                        return (
+                          <button
+                            key={allergen}
+                            type="button"
+                            data-testid={`modal-allergen-${allergen}`}
+                            onClick={() => toggleItemAllergen(allergen)}
+                            aria-pressed={selected}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                              selected
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {ALLERGEN_LABELS[allergen]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Spice Level */}
+                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                    <div className="flex items-center gap-1.5">
+                      <Flame className="w-3.5 h-3.5 text-orange-600" />
+                      <span className="text-xs font-semibold text-slate-900">
+                        Spice Level
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {SPICE_LEVELS.map((level) => {
+                        const selected = itemSpiceLevel === level;
+                        return (
+                          <button
+                            key={level}
+                            type="button"
+                            data-testid={`modal-spice-${level}`}
+                            onClick={() => setItemSpiceLevel(level)}
+                            aria-pressed={selected}
+                            className={`h-8 rounded-lg text-[11px] font-semibold border transition-colors ${
+                              selected
+                                ? 'bg-zinc-900 text-white border-zinc-900'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {SPICE_LEVEL_LABELS[level]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Combo Bundle Builder */}
+                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Package className="w-4 h-4 text-amber-600 shrink-0" />
+                        <div>
+                          <span className="block text-xs font-semibold text-slate-900">
+                            Combo Bundle Builder
+                          </span>
+                          <span className="block text-[11px] text-slate-500">
+                            Bundle multiple items with a savings badge
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="modal-is-combo-toggle"
+                        onClick={() => setItemIsCombo((prev) => !prev)}
+                        aria-pressed={itemIsCombo}
+                        className={`h-8 px-3 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          itemIsCombo
+                            ? 'border-amber-300 bg-amber-100 text-amber-900'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {itemIsCombo ? 'Combo Enabled' : 'Mark as Combo Bundle'}
+                      </button>
+                    </div>
+
+                    {itemIsCombo && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-3">
+                        <div className="flex flex-wrap items-end justify-between gap-3">
+                          <div className="space-y-1 flex-1 min-w-[160px]">
+                            <label
+                              htmlFor="dish-compare-at"
+                              className="block text-[11px] font-semibold text-amber-950"
+                            >
+                              Regular Combined Price (₹)
+                            </label>
+                            <input
+                              id="dish-compare-at"
+                              type="number"
+                              min="0"
+                              step="1"
+                              value={itemCompareAtPrice}
+                              onChange={(e) => setItemCompareAtPrice(e.target.value)}
+                              placeholder="e.g. 549"
+                              className="w-full h-9 px-3 rounded-lg border border-amber-200 bg-white text-xs font-mono tabular-nums text-slate-900"
+                            />
+                          </div>
+                          {liveComboSavings > 0 && (
+                            <span
+                              data-testid="modal-combo-savings-preview"
+                              className="h-9 px-3 rounded-lg bg-amber-600 text-white text-xs font-bold inline-flex items-center whitespace-nowrap tabular-nums"
+                            >
+                              Live Savings: Save {formatINR(liveComboSavings)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-semibold text-amber-950">
+                              Included Items
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="add-combo-item-button"
+                              onClick={() =>
+                                setItemComboItems((prev) => [
+                                  ...prev,
+                                  { name: '', quantity: 1 },
+                                ])
+                              }
+                              className="h-7 px-2.5 rounded-lg border border-amber-300 bg-white text-[11px] font-semibold text-amber-900 hover:bg-amber-100/70 inline-flex items-center gap-1"
+                            >
+                              <Plus className="w-3 h-3" />
+                              Add Item
+                            </button>
+                          </div>
+
+                          {itemComboItems.map((ci, idx) => (
+                            <div key={`combo-${idx}`} className="flex items-center gap-2">
+                              <select
+                                aria-label={`Pick combo item ${idx + 1}`}
+                                value={ci.menuItemId || ''}
+                                onChange={(e) => {
+                                  const picked = comboMenuCandidates.find(
+                                    (m) => m.id === e.target.value
+                                  );
+                                  setItemComboItems((prev) =>
+                                    prev.map((row, i) =>
+                                      i === idx
+                                        ? picked
+                                          ? {
+                                              ...row,
+                                              menuItemId: picked.id,
+                                              name: picked.name,
+                                            }
+                                          : { ...row, menuItemId: undefined }
+                                        : row
+                                    )
+                                  );
+                                }}
+                                className="w-36 h-9 px-2 rounded-lg border border-amber-200 bg-white text-[11px] text-slate-800 shrink-0"
+                              >
+                                <option value="">Custom item...</option>
+                                {comboMenuCandidates.map((cand) => (
+                                  <option key={cand.id} value={cand.id}>
+                                    {cand.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                value={ci.name}
+                                onChange={(e) =>
+                                  setItemComboItems((prev) =>
+                                    prev.map((row, i) =>
+                                      i === idx ? { ...row, name: e.target.value } : row
+                                    )
+                                  )
+                                }
+                                placeholder="Item name"
+                                aria-label={`Combo item ${idx + 1} name`}
+                                className="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-amber-200 bg-white text-xs text-slate-900"
+                              />
+                              <input
+                                type="number"
+                                min="1"
+                                max="50"
+                                step="1"
+                                value={ci.quantity}
+                                onChange={(e) =>
+                                  setItemComboItems((prev) =>
+                                    prev.map((row, i) =>
+                                      i === idx
+                                        ? {
+                                            ...row,
+                                            quantity: Math.max(1, Number(e.target.value) || 1),
+                                          }
+                                        : row
+                                    )
+                                  )
+                                }
+                                aria-label={`Combo item ${idx + 1} quantity`}
+                                className="w-16 h-9 px-2 rounded-lg border border-amber-200 bg-white text-xs font-mono tabular-nums text-slate-900"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setItemComboItems((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  )
+                                }
+                                aria-label={`Remove combo item ${idx + 1}`}
+                                className="h-9 w-9 rounded-lg border border-amber-200 bg-white text-slate-500 hover:text-rose-600 inline-flex items-center justify-center shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Variants Editor */}
+                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="block text-xs font-semibold text-slate-900">
+                          Variants / Portions (Optional)
+                        </span>
+                        <span className="block text-[11px] text-slate-500">
+                          e.g. Half (₹180), Full (₹320)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setItemVariants((prev) => [...prev, { name: '', price: Number(itemPrice) || 199 }])
+                        }
+                        data-testid="add-variant-row-button"
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Add Variant
+                      </button>
+                    </div>
+
+                    {itemVariants.map((variant, idx) => (
+                      <div key={`var-${idx}`} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={variant.name}
+                          onChange={(e) =>
+                            setItemVariants((prev) =>
+                              prev.map((v, i) => (i === idx ? { ...v, name: e.target.value } : v))
+                            )
+                          }
+                          placeholder="Variant name (e.g. Half)"
+                          aria-label={`Variant ${idx + 1} name`}
+                          className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900"
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={variant.price}
+                          onChange={(e) =>
+                            setItemVariants((prev) =>
+                              prev.map((v, i) =>
+                                i === idx ? { ...v, price: Number(e.target.value) } : v
+                              )
+                            )
+                          }
+                          placeholder="₹"
+                          aria-label={`Variant ${idx + 1} price`}
+                          className="w-24 h-9 px-3 rounded-lg border border-slate-200 text-xs font-mono tabular-nums text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItemVariants((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label={`Remove variant ${idx + 1}`}
+                          className="h-9 w-9 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 inline-flex items-center justify-center shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Add-ons Editor */}
+                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="block text-xs font-semibold text-slate-900">
+                          Add-ons &amp; Extras (Optional)
+                        </span>
+                        <span className="block text-[11px] text-slate-500">
+                          e.g. Extra Cheese (+₹40), Garlic Dip (+₹25)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setItemAddons((prev) => [...prev, { name: '', price: 40 }])
+                        }
+                        data-testid="add-addon-row-button"
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Add Add-on
+                      </button>
+                    </div>
+
+                    {itemAddons.map((addon, idx) => (
+                      <div key={`addon-${idx}`} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={addon.name}
+                          onChange={(e) =>
+                            setItemAddons((prev) =>
+                              prev.map((a, i) => (i === idx ? { ...a, name: e.target.value } : a))
+                            )
+                          }
+                          placeholder="Add-on name (e.g. Extra Cheese)"
+                          aria-label={`Add-on ${idx + 1} name`}
+                          className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={addon.price}
+                          onChange={(e) =>
+                            setItemAddons((prev) =>
+                              prev.map((a, i) =>
+                                i === idx ? { ...a, price: Number(e.target.value) } : a
+                              )
+                            )
+                          }
+                          placeholder="₹"
+                          aria-label={`Add-on ${idx + 1} price`}
+                          className="w-24 h-9 px-3 rounded-lg border border-slate-200 text-xs font-mono tabular-nums text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItemAddons((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label={`Remove add-on ${idx + 1}`}
+                          className="h-9 w-9 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 inline-flex items-center justify-center shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="pt-3 border-t border-slate-100 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-[11px] text-amber-900">
+                  Dynamic options (Dietary Tags, Allergens, Spice Level, Combos, Variants &amp; Add-ons) are hidden while Smart Dynamic Menu is OFF. Saved settings are preserved automatically on save.
                 </div>
-
-                {itemVariants.map((variant, idx) => (
-                  <div key={`var-${idx}`} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={variant.name}
-                      onChange={(e) =>
-                        setItemVariants((prev) =>
-                          prev.map((v, i) => (i === idx ? { ...v, name: e.target.value } : v))
-                        )
-                      }
-                      placeholder="Variant name (e.g. Half)"
-                      aria-label={`Variant ${idx + 1} name`}
-                      className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900"
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={variant.price}
-                      onChange={(e) =>
-                        setItemVariants((prev) =>
-                          prev.map((v, i) =>
-                            i === idx ? { ...v, price: Number(e.target.value) } : v
-                          )
-                        )
-                      }
-                      placeholder="₹"
-                      aria-label={`Variant ${idx + 1} price`}
-                      className="w-24 h-9 px-3 rounded-lg border border-slate-200 text-xs font-mono tabular-nums text-slate-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setItemVariants((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      aria-label={`Remove variant ${idx + 1}`}
-                      className="h-9 w-9 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 inline-flex items-center justify-center shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              {/* Add-ons Editor */}
-              <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-900">
-                      Add-ons &amp; Extras (Optional)
-                    </span>
-                    <span className="block text-[11px] text-slate-500">
-                      e.g. Extra Cheese (+₹40), Garlic Dip (+₹25)
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setItemAddons((prev) => [...prev, { name: '', price: 40 }])
-                    }
-                    data-testid="add-addon-row-button"
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Plus className="w-3 h-3" />
-                    Add Add-on
-                  </button>
-                </div>
-
-                {itemAddons.map((addon, idx) => (
-                  <div key={`addon-${idx}`} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={addon.name}
-                      onChange={(e) =>
-                        setItemAddons((prev) =>
-                          prev.map((a, i) => (i === idx ? { ...a, name: e.target.value } : a))
-                        )
-                      }
-                      placeholder="Add-on name (e.g. Extra Cheese)"
-                      aria-label={`Add-on ${idx + 1} name`}
-                      className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900"
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={addon.price}
-                      onChange={(e) =>
-                        setItemAddons((prev) =>
-                          prev.map((a, i) =>
-                            i === idx ? { ...a, price: Number(e.target.value) } : a
-                          )
-                        )
-                      }
-                      placeholder="₹"
-                      aria-label={`Add-on ${idx + 1} price`}
-                      className="w-24 h-9 px-3 rounded-lg border border-slate-200 text-xs font-mono tabular-nums text-slate-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setItemAddons((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      aria-label={`Remove add-on ${idx + 1}`}
-                      className="h-9 w-9 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 inline-flex items-center justify-center shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+              )}
 
             </form>
 
@@ -915,6 +1406,7 @@ export function MenuManager({
           onConfirmImport={onBulkImportMenu}
         />
       )}
+      </div>
     </div>
   );
 }

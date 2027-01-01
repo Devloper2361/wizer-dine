@@ -1,7 +1,27 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, Power, QrCode, Banknote, Gift, Star, Clock, Printer } from 'lucide-react';
+import {
+  Check,
+  Power,
+  QrCode,
+  Banknote,
+  Gift,
+  Star,
+  Clock,
+  Printer,
+  Truck,
+  ShieldOff,
+  ShoppingBag,
+  CreditCard,
+  SplitSquareHorizontal,
+} from 'lucide-react';
+import {
+  ALLOWED_PREORDER_INTERVALS,
+  normalizePickupConfig,
+  sanitizePickupInstructions,
+  type PreorderSlotIntervalMins,
+} from '@/src/lib/pickupSlots';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   buildUpiPaymentUri,
@@ -16,8 +36,20 @@ import {
   normalizeReceiptPaperSize,
 } from '@/src/lib/billing';
 import { getStoreAvailability, isSafeExternalUrl } from '@/src/lib/growth';
+import { parseServiceablePincodesInput } from '@/src/lib/security';
+import {
+  ALLOWED_GATEWAY_PROVIDERS,
+  GATEWAY_PROVIDER_LABELS,
+  normalizeGatewayProvider,
+  normalizeMaxBillSplits,
+} from '@/src/lib/paymentSplits';
 import { ImageUploadField, RestaurantMonogram } from '@/src/components/shared/FoodIndicators';
-import type { PaymentModes, ReceiptPaperSize, Restaurant } from '@/src/types';
+import type {
+  PaymentGatewayProvider,
+  PaymentModes,
+  ReceiptPaperSize,
+  Restaurant,
+} from '@/src/types';
 
 const COLOR_PRESETS = [
   '#C2410C',
@@ -33,6 +65,9 @@ const COLOR_PRESETS = [
 interface StoreSettingsProps {
   restaurant: Restaurant;
   cloudMode?: boolean;
+  deliveryEnabled?: boolean;
+  takeawayEnabled?: boolean;
+  paymentsSplitEnabled?: boolean;
   onUploadAsset?: (
     file: File,
     restaurantId: string,
@@ -44,14 +79,41 @@ interface StoreSettingsProps {
 export function StoreSettings({
   restaurant,
   cloudMode = false,
+  deliveryEnabled = true,
+  takeawayEnabled = true,
+  paymentsSplitEnabled = true,
   onUploadAsset,
   onUpdateRestaurant,
 }: StoreSettingsProps) {
+  const initialPickup = normalizePickupConfig(restaurant);
   const [name, setName] = useState(restaurant.name);
   const [tagline, setTagline] = useState(restaurant.tagline);
   const [phone, setPhone] = useState(restaurant.phone);
   const [address, setAddress] = useState(restaurant.address);
   const [deliveryFee, setDeliveryFee] = useState(String(restaurant.deliveryFee));
+  const [freeDeliveryAbove, setFreeDeliveryAbove] = useState(
+    String(restaurant.freeDeliveryAbove ?? 0)
+  );
+  const [estimatedDeliveryMins, setEstimatedDeliveryMins] = useState(
+    String(restaurant.estimatedDeliveryMins ?? 35)
+  );
+  const [serviceablePincodesInput, setServiceablePincodesInput] = useState(
+    (restaurant.serviceablePincodes ?? []).join(', ')
+  );
+  const [estimatedPickupMins, setEstimatedPickupMins] = useState(
+    String(initialPickup.estimatedPickupMins)
+  );
+  const [allowScheduledPreorders, setAllowScheduledPreorders] = useState<boolean>(
+    initialPickup.allowScheduledPreorders
+  );
+  const [preorderSlotIntervalMins, setPreorderSlotIntervalMins] =
+    useState<PreorderSlotIntervalMins>(initialPickup.preorderSlotIntervalMins);
+  const [preorderMaxDaysAhead, setPreorderMaxDaysAhead] = useState(
+    String(initialPickup.preorderMaxDaysAhead)
+  );
+  const [pickupInstructions, setPickupInstructions] = useState(
+    initialPickup.pickupInstructions
+  );
   const [packagingFee, setPackagingFee] = useState(String(restaurant.packagingFee));
   const [gstPercent, setGstPercent] = useState(String(restaurant.gstPercent));
   const [minOrderAmount, setMinOrderAmount] = useState(String(restaurant.minOrderAmount));
@@ -62,8 +124,18 @@ export function StoreSettings({
   const [upiId, setUpiId] = useState(restaurant.upiId || '');
   const [upiQrImageUrl, setUpiQrImageUrl] = useState(restaurant.upiQrImageUrl || '');
   const [paymentModes, setPaymentModes] = useState<PaymentModes>(
-    restaurant.paymentModes || { upi_qr: true, pay_at_counter: true }
+    restaurant.paymentModes || { upi_qr: true, pay_at_counter: true, card: true, cod: true }
   );
+  const [allowBillSplit, setAllowBillSplit] = useState<boolean>(
+    restaurant.allowBillSplit !== false
+  );
+  const [maxBillSplits, setMaxBillSplits] = useState<string>(
+    String(normalizeMaxBillSplits(restaurant.maxBillSplits, 8))
+  );
+  const [paymentGatewayProvider, setPaymentGatewayProvider] =
+    useState<PaymentGatewayProvider>(
+      normalizeGatewayProvider(restaurant.paymentGatewayProvider, 'demo_card')
+    );
   const [loyaltyEnabled, setLoyaltyEnabled] = useState<boolean>(
     restaurant.loyaltyEnabled !== false
   );
@@ -97,8 +169,10 @@ export function StoreSettings({
 
   const togglePaymentMode = (key: keyof PaymentModes) => {
     setPaymentModes((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      if (!next.upi_qr && !next.pay_at_counter) {
+      const next = { ...prev, [key]: prev[key] === false ? true : !prev[key] };
+      const hasAny =
+        next.upi_qr || next.pay_at_counter || (paymentsSplitEnabled && Boolean(next.card));
+      if (!hasAny) {
         setError('Keep at least one payment mode enabled for customers.');
         return prev;
       }
@@ -110,6 +184,8 @@ export function StoreSettings({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const dFee = Number(deliveryFee);
+    const freeAbove = Number(freeDeliveryAbove);
+    const estMins = Number(estimatedDeliveryMins);
     const pFee = Number(packagingFee);
     const gst = Number(gstPercent);
     const minOrd = Number(minOrderAmount);
@@ -123,19 +199,43 @@ export function StoreSettings({
       return;
     }
     if (
-      !Number.isFinite(dFee) ||
-      dFee < 0 ||
       !Number.isFinite(pFee) ||
       pFee < 0 ||
       !Number.isFinite(gst) ||
       gst < 0 ||
-      gst > 28 ||
-      !Number.isFinite(minOrd) ||
-      minOrd < 0
+      gst > 28
     ) {
-      setError('Fees and min order must be 0 or higher; GST must be between 0% and 28%.');
+      setError('Packaging fee must be 0 or higher; GST must be between 0% and 28%.');
       return;
     }
+
+    let parsedPincodes = restaurant.serviceablePincodes ?? [];
+    if (deliveryEnabled) {
+      if (
+        !Number.isFinite(dFee) ||
+        dFee < 0 ||
+        !Number.isFinite(minOrd) ||
+        minOrd < 0 ||
+        !Number.isFinite(freeAbove) ||
+        freeAbove < 0
+      ) {
+        setError('Delivery fee, free-delivery threshold, and min order must be 0 or higher.');
+        return;
+      }
+      if (!Number.isFinite(estMins) || estMins < 5 || estMins > 180) {
+        setError('Estimated delivery time must be between 5 and 180 minutes.');
+        return;
+      }
+      const pinResult = parseServiceablePincodesInput(serviceablePincodesInput);
+      if (pinResult.invalid.length > 0) {
+        setError(
+          `Invalid PIN code${pinResult.invalid.length > 1 ? 's' : ''}: ${pinResult.invalid.join(', ')}. Use 6-digit Indian PIN codes separated by commas.`
+        );
+        return;
+      }
+      parsedPincodes = pinResult.pincodes;
+    }
+
     const trimmedUpi = upiId.trim();
     if (trimmedUpi && !isValidUpiId(trimmedUpi)) {
       setError('Enter a valid UPI ID (e.g. spiceroute@okaxis).');
@@ -168,16 +268,46 @@ export function StoreSettings({
       return;
     }
 
+    let takeawayPatch: Partial<Omit<Restaurant, 'id' | 'createdAt'>> = {};
+    if (takeawayEnabled) {
+      const estPickup = Number(estimatedPickupMins);
+      const maxDays = Number(preorderMaxDaysAhead);
+      if (!Number.isFinite(estPickup) || estPickup < 5 || estPickup > 120) {
+        setError('Estimated pickup prep time must be between 5 and 120 minutes.');
+        return;
+      }
+      if (!Number.isFinite(maxDays) || maxDays < 0 || maxDays > 7) {
+        setError('Pre-order max days ahead must be between 0 (today only) and 7 days.');
+        return;
+      }
+      takeawayPatch = {
+        estimatedPickupMins: Math.round(estPickup),
+        allowScheduledPreorders,
+        preorderSlotIntervalMins,
+        preorderMaxDaysAhead: Math.round(maxDays),
+        pickupInstructions: sanitizePickupInstructions(pickupInstructions),
+      };
+    }
+
     setError('');
+    const deliveryPatch = deliveryEnabled
+      ? {
+          deliveryFee: dFee,
+          freeDeliveryAbove: freeAbove,
+          minOrderAmount: minOrd,
+          estimatedDeliveryMins: Math.round(estMins),
+          serviceablePincodes: parsedPincodes,
+        }
+      : {};
     onUpdateRestaurant({
       name: name.trim(),
       tagline: tagline.trim(),
       phone: phone.trim(),
       address: address.trim(),
-      deliveryFee: dFee,
+      ...deliveryPatch,
+      ...takeawayPatch,
       packagingFee: pFee,
       gstPercent: gst,
-      minOrderAmount: minOrd,
       primaryColor: primaryColor.toUpperCase(),
       isOpen,
       logoUrl: logoUrl.trim(),
@@ -185,6 +315,13 @@ export function StoreSettings({
       upiId: trimmedUpi,
       upiQrImageUrl: upiQrImageUrl.trim(),
       paymentModes,
+      ...(paymentsSplitEnabled
+        ? {
+            allowBillSplit,
+            maxBillSplits: normalizeMaxBillSplits(maxBillSplits, 8),
+            paymentGatewayProvider,
+          }
+        : {}),
       loyaltyEnabled,
       loyaltyPercent: loyaltyPct,
       googleReviewUrl: trimmedReviewUrl,
@@ -313,25 +450,16 @@ export function StoreSettings({
         </div>
 
         {/* Fees & Taxes */}
-        <div className="pt-4 border-t border-slate-100">
-          <h3 className="text-xs font-semibold text-slate-900 mb-3">
-            Fees &amp; GST Configuration
-          </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="space-y-1">
-              <label htmlFor="set-delivery" className="block text-xs text-slate-600">
-                Delivery Fee (₹)
-              </label>
-              <input
-                id="set-delivery"
-                type="number"
-                min="0"
-                step="1"
-                value={deliveryFee}
-                onChange={(e) => setDeliveryFee(e.target.value)}
-                className="w-full h-9 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
-              />
-            </div>
+        <div className="pt-4 border-t border-slate-100 space-y-4">
+          <div>
+            <h3 className="text-xs font-semibold text-slate-900">
+              Fees &amp; GST Configuration
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Packaging fee and GST apply across channels; delivery charges apply only to delivery orders.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label htmlFor="set-packaging" className="block text-xs text-slate-600">
                 Packaging Fee (₹)
@@ -361,24 +489,246 @@ export function StoreSettings({
                 className="w-full h-9 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
               />
             </div>
-            <div className="space-y-1">
-              <label htmlFor="set-min-order" className="block text-xs text-slate-600">
-                Min Order (₹)
-              </label>
-              <input
-                id="set-min-order"
-                type="number"
-                min="0"
-                step="1"
-                value={minOrderAmount}
-                onChange={(e) => setMinOrderAmount(e.target.value)}
-                className="w-full h-9 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
-              />
-            </div>
           </div>
-          <p className="text-[11px] text-slate-500 mt-2">
-            Delivery fee is automatically waived (₹0) for Pickup and Dine-In orders.
-          </p>
+
+          {deliveryEnabled ? (
+            <div
+              data-testid="direct-delivery-settings-card"
+              className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                  <Truck className="w-3.5 h-3.5 text-slate-600" />
+                  Direct Delivery Settings
+                </h4>
+                <span className="text-[11px] text-slate-500">0% commission</span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="set-delivery" className="block text-xs text-slate-600">
+                    Delivery Fee (₹)
+                  </label>
+                  <input
+                    id="set-delivery"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={deliveryFee}
+                    onChange={(e) => setDeliveryFee(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="set-free-delivery-above"
+                    className="block text-xs text-slate-600"
+                  >
+                    Free Above (₹)
+                  </label>
+                  <input
+                    id="set-free-delivery-above"
+                    data-testid="settings-free-delivery-above"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={freeDeliveryAbove}
+                    onChange={(e) => setFreeDeliveryAbove(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="set-min-order" className="block text-xs text-slate-600">
+                    Min Order (₹)
+                  </label>
+                  <input
+                    id="set-min-order"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={minOrderAmount}
+                    onChange={(e) => setMinOrderAmount(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="set-delivery-eta" className="block text-xs text-slate-600">
+                    ETA (mins)
+                  </label>
+                  <input
+                    id="set-delivery-eta"
+                    data-testid="settings-delivery-eta"
+                    type="number"
+                    min="5"
+                    max="180"
+                    step="1"
+                    value={estimatedDeliveryMins}
+                    onChange={(e) => setEstimatedDeliveryMins(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="set-serviceable-pincodes"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Serviceable PIN Codes (6-digit, comma-separated)
+                </label>
+                <input
+                  id="set-serviceable-pincodes"
+                  data-testid="settings-serviceable-pincodes"
+                  type="text"
+                  value={serviceablePincodesInput}
+                  onChange={(e) => setServiceablePincodesInput(e.target.value)}
+                  placeholder="e.g. 560038, 560008, 560071"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Leave blank to deliver to all PIN codes. Set Free Above to 0 to disable free-delivery threshold.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div
+              data-testid="delivery-disabled-notice"
+              className="rounded-xl border border-amber-200 bg-amber-50/75 p-4 flex items-start gap-2.5"
+            >
+              <ShieldOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-amber-900">
+                  Delivery Channel is turned OFF by Platform Admin
+                </p>
+                <p className="text-[11px] text-amber-800 leading-relaxed">
+                  Delivery Channel is turned OFF by Platform Admin. Your saved delivery settings and past delivery orders are safely preserved.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {takeawayEnabled ? (
+            <div
+              data-testid="takeaway-settings-card"
+              className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                  <ShoppingBag className="w-3.5 h-3.5 text-slate-600" />
+                  Takeaway &amp; Pre-Order Settings
+                </h4>
+                <span className="text-[11px] text-slate-500">₹0 delivery fee</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div className="space-y-1">
+                  <label htmlFor="set-pickup-eta" className="block text-xs text-slate-600">
+                    Pickup Prep ETA (mins)
+                  </label>
+                  <input
+                    id="set-pickup-eta"
+                    data-testid="settings-pickup-eta"
+                    type="number"
+                    min="5"
+                    max="120"
+                    step="1"
+                    value={estimatedPickupMins}
+                    onChange={(e) => setEstimatedPickupMins(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="set-preorder-interval" className="block text-xs text-slate-600">
+                    Slot Interval (mins)
+                  </label>
+                  <select
+                    id="set-preorder-interval"
+                    data-testid="settings-preorder-interval"
+                    value={preorderSlotIntervalMins}
+                    onChange={(e) =>
+                      setPreorderSlotIntervalMins(
+                        Number(e.target.value) as PreorderSlotIntervalMins
+                      )
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  >
+                    {ALLOWED_PREORDER_INTERVALS.map((interval) => (
+                      <option key={interval} value={interval}>
+                        Every {interval} mins
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="set-preorder-days" className="block text-xs text-slate-600">
+                    Max Days Ahead (0–7)
+                  </label>
+                  <input
+                    id="set-preorder-days"
+                    data-testid="settings-preorder-max-days"
+                    type="number"
+                    min="0"
+                    max="7"
+                    step="1"
+                    value={preorderMaxDaysAhead}
+                    onChange={(e) => setPreorderMaxDaysAhead(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="settings-allow-preorders-toggle"
+                  aria-pressed={allowScheduledPreorders}
+                  onClick={() => setAllowScheduledPreorders((v) => !v)}
+                  className={`h-9 px-3.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+                    allowScheduledPreorders
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  Scheduled Pre-Orders: {allowScheduledPreorders ? 'Enabled' : 'Disabled'}
+                </button>
+                <span className="text-[11px] text-slate-500">
+                  Allows guests to book future IST slots even when kitchen is closed.
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="set-pickup-instructions" className="block text-xs font-medium text-slate-700">
+                  Counter Pickup Instructions (Optional)
+                </label>
+                <input
+                  id="set-pickup-instructions"
+                  data-testid="settings-pickup-instructions"
+                  type="text"
+                  maxLength={240}
+                  value={pickupInstructions}
+                  onChange={(e) => setPickupInstructions(e.target.value)}
+                  placeholder="e.g. Collect from Express Takeaway Window near main entrance."
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                />
+              </div>
+            </div>
+          ) : (
+            <div
+              data-testid="takeaway-disabled-notice"
+              className="rounded-xl border border-amber-200 bg-amber-50/75 p-4 flex items-start gap-2.5"
+            >
+              <ShieldOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-amber-900">
+                  Takeaway / Pickup Channel is turned OFF by Platform Admin
+                </p>
+                <p className="text-[11px] text-amber-800 leading-relaxed">
+                  Your saved pickup instructions, prep times, pre-order settings, and past pickup orders are safely preserved.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Tax Invoice & Thermal Printer Settings */}
@@ -524,6 +874,128 @@ export function StoreSettings({
               </span>
             </button>
           </div>
+
+          {paymentsSplitEnabled ? (
+            <div
+              data-testid="settings-payments-split-card"
+              className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-semibold text-indigo-950 inline-flex items-center gap-1.5">
+                    <SplitSquareHorizontal className="w-3.5 h-3.5 text-indigo-600" />
+                    Multi-Mode Payments &amp; Bill Splitting
+                  </h4>
+                  <p className="text-[11px] text-indigo-800/80 mt-0.5">
+                    Configure Card / Netbanking gateway readiness and guest table bill-splitting limits.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="toggle-payment-card"
+                  onClick={() => togglePaymentMode('card')}
+                  aria-pressed={paymentModes.card !== false}
+                  className={`h-10 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center justify-between transition-colors ${
+                    paymentModes.card !== false
+                      ? 'border-emerald-300 bg-white text-emerald-900'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <CreditCard className="w-3.5 h-3.5" />
+                    Card / Netbanking
+                  </span>
+                  <span className="text-[11px] font-semibold">
+                    {paymentModes.card !== false ? 'Enabled' : 'Off'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="toggle-bill-split"
+                  onClick={() => setAllowBillSplit((v) => !v)}
+                  aria-pressed={allowBillSplit}
+                  className={`h-10 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center justify-between transition-colors ${
+                    allowBillSplit
+                      ? 'border-indigo-300 bg-white text-indigo-900'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <SplitSquareHorizontal className="w-3.5 h-3.5" />
+                    Allow Table Bill-Splitting
+                  </span>
+                  <span className="text-[11px] font-semibold">
+                    {allowBillSplit ? 'Enabled' : 'Off'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="set-gateway-provider"
+                    className="block text-[11px] font-medium text-indigo-950"
+                  >
+                    Card Gateway Provider
+                  </label>
+                  <select
+                    id="set-gateway-provider"
+                    data-testid="select-gateway-provider"
+                    value={paymentGatewayProvider}
+                    onChange={(e) =>
+                      setPaymentGatewayProvider(e.target.value as PaymentGatewayProvider)
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-indigo-200 bg-white text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  >
+                    {ALLOWED_GATEWAY_PROVIDERS.map((provider) => (
+                      <option key={provider} value={provider}>
+                        {GATEWAY_PROVIDER_LABELS[provider]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="set-max-bill-splits"
+                    className="block text-[11px] font-medium text-indigo-950"
+                  >
+                    Max Split Ways (2–12 Guests)
+                  </label>
+                  <input
+                    id="set-max-bill-splits"
+                    data-testid="input-max-bill-splits"
+                    type="number"
+                    min={2}
+                    max={12}
+                    step={1}
+                    value={maxBillSplits}
+                    onChange={(e) => setMaxBillSplits(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-indigo-200 bg-white text-xs font-mono text-zinc-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              data-testid="settings-payments-split-disabled"
+              className="rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-3 flex items-start gap-2.5 text-xs text-stone-600"
+            >
+              <ShieldOff className="w-4 h-4 text-stone-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-stone-800">
+                  Multi-Mode Card &amp; Bill-Splitting is currently OFF
+                </p>
+                <p className="text-[11px] text-stone-500 mt-0.5">
+                  Your saved gateway configuration, split limits, and historical split orders are safely preserved. Single-mode UPI QR and Cash checkout remain active.
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label htmlFor="set-upi-id" className="block text-xs font-medium text-slate-700">
@@ -817,7 +1289,17 @@ export function StoreSettings({
                   {tagline || 'Your tagline appears here.'}
                 </p>
                 <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-2 gap-y-1 tabular-nums">
-                  <span>Delivery {formatINR(Number(deliveryFee) || 0)}</span>
+                  <span>
+                    {deliveryEnabled
+                      ? `Delivery ${formatINR(Number(deliveryFee) || 0)}`
+                      : 'Delivery OFF'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {takeawayEnabled
+                      ? `Pickup ~${Number(estimatedPickupMins) || 20}m`
+                      : 'Pickup OFF'}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span>Pkg {formatINR(Number(packagingFee) || 0)}</span>
                   <span aria-hidden="true">·</span>

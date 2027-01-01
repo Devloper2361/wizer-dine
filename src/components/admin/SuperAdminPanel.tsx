@@ -17,19 +17,46 @@ import {
   ShieldCheck,
   Menu,
   X,
+  SlidersHorizontal,
+  Eye,
+  CreditCard,
+  ScrollText,
+  CheckCircle2,
+  Clock,
+  Ban,
 } from 'lucide-react';
 import { formatINR } from '@/src/lib/billing';
+import {
+  FEATURE_REGISTRY,
+  PLAN_TIER_META,
+  normalizePlanTier,
+  overridesArrayToMap,
+  resolveEffectiveFeature,
+} from '@/src/lib/featureFlags';
+import {
+  DEFAULT_PRIMARY_BASE_DOMAIN,
+  buildStorefrontUrls,
+} from '@/src/lib/tenantRouting';
 import { RestaurantMonogram } from '@/src/components/shared/FoodIndicators';
 import { RestaurantFormModal } from '@/src/components/admin/RestaurantFormModal';
 import { CloudSetupTab } from '@/src/components/admin/CloudSetupTab';
+import BillingStatusModal from '@/src/components/admin/BillingStatusModal';
+import AuditLogDrawer from '@/src/components/admin/AuditLogDrawer';
+import {
+  FeatureFlagsTab,
+  type TenantFeatureUpdatePatch,
+  type TenantFeatureUpdateResult,
+} from '@/src/components/admin/FeatureFlagsTab';
 import type {
+  BillingStatus,
   CreateRestaurantInput,
   DataMode,
   PlatformData,
   Restaurant,
+  SuperAdminAuditLog,
 } from '@/src/types';
 
-type AdminTab = 'restaurants' | 'cloud';
+type AdminTab = 'restaurants' | 'features' | 'audit' | 'cloud';
 
 interface SuperAdminPanelProps {
   data: PlatformData;
@@ -47,6 +74,18 @@ interface SuperAdminPanelProps {
     restaurantId: string,
     folder: 'logos' | 'banners' | 'dishes' | 'upi-qr'
   ) => Promise<string | null>;
+  onUpdateTenantFeatures?: (
+    restaurantId: string,
+    patch: TenantFeatureUpdatePatch
+  ) => Promise<TenantFeatureUpdateResult | void> | TenantFeatureUpdateResult | void;
+  auditLogs?: SuperAdminAuditLog[];
+  auditLogsLoading?: boolean;
+  onRefreshAuditLogs?: () => void;
+  onStartImpersonation?: (restaurant: Restaurant) => Promise<void> | void;
+  onUpdateBillingStatus?: (
+    restaurant: Restaurant,
+    payload: { billingStatus: BillingStatus; reason: string }
+  ) => Promise<void> | void;
 }
 
 export function SuperAdminPanel({
@@ -58,6 +97,12 @@ export function SuperAdminPanel({
   onOpenOwnerPanel,
   onResetDemoData,
   onUploadAsset,
+  onUpdateTenantFeatures,
+  auditLogs,
+  auditLogsLoading = false,
+  onRefreshAuditLogs,
+  onStartImpersonation,
+  onUpdateBillingStatus,
 }: SuperAdminPanelProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('restaurants');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -66,7 +111,12 @@ export function SuperAdminPanel({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRestaurant, setEditingRestaurant] = useState<Restaurant | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [billingModalRestaurant, setBillingModalRestaurant] = useState<Restaurant | null>(null);
+  const [billingSaving, setBillingSaving] = useState(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
+  const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
   const isCloud = dataMode === 'supabase';
+  const effectiveAuditLogs = auditLogs ?? data.superadminAuditLogs ?? [];
 
   const stats = useMemo(() => {
     const totalRestaurants = data.restaurants.length;
@@ -89,12 +139,15 @@ export function SuperAdminPanel({
   const filteredRestaurants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return data.restaurants.filter((r) => {
-      if (statusFilter === 'active' && !r.isActive) return false;
-      if (statusFilter === 'suspended' && r.isActive) return false;
+      const isSuspended = !r.isActive || r.billingStatus === 'suspended';
+      if (statusFilter === 'active' && isSuspended) return false;
+      if (statusFilter === 'suspended' && !isSuspended) return false;
       if (!q) return true;
       return (
         r.name.toLowerCase().includes(q) ||
         r.slug.toLowerCase().includes(q) ||
+        (r.subdomain ?? '').toLowerCase().includes(q) ||
+        (r.customDomain ?? '').toLowerCase().includes(q) ||
         r.id.toLowerCase().includes(q) ||
         r.address.toLowerCase().includes(q)
       );
@@ -102,6 +155,20 @@ export function SuperAdminPanel({
   }, [data.restaurants, searchQuery, statusFilter]);
 
   const existingSlugs = useMemo(() => data.restaurants.map((r) => r.slug), [data.restaurants]);
+  const existingSubdomains = useMemo(
+    () =>
+      data.restaurants
+        .map((r) => (r.subdomain ?? '').trim().toLowerCase())
+        .filter(Boolean),
+    [data.restaurants]
+  );
+  const existingCustomDomains = useMemo(
+    () =>
+      data.restaurants
+        .map((r) => (r.customDomain ?? '').trim().toLowerCase())
+        .filter(Boolean),
+    [data.restaurants]
+  );
 
   const handleFormSubmit = (values: CreateRestaurantInput, editingId?: string) => {
     if (editingId) {
@@ -197,6 +264,60 @@ export function SuperAdminPanel({
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === 'features'}
+          onClick={() => selectTab('features')}
+          data-testid="tab-feature-flags"
+          className={`w-full px-3 py-2.5 rounded-xl text-left text-sm font-medium flex items-center justify-between gap-2 transition-all duration-150 whitespace-nowrap ${
+            activeTab === 'features'
+              ? 'bg-white/10 text-white font-semibold shadow-xs'
+              : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05]'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2.5">
+            <SlidersHorizontal className="w-4 h-4 shrink-0" />
+            Feature Flags
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+              activeTab === 'features'
+                ? 'bg-white/15 text-white'
+                : 'bg-white/[0.07] text-zinc-400'
+            }`}
+          >
+            {FEATURE_REGISTRY.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'audit'}
+          onClick={() => selectTab('audit')}
+          data-testid="tab-audit-log"
+          className={`w-full px-3 py-2.5 rounded-xl text-left text-sm font-medium flex items-center justify-between gap-2 transition-all duration-150 whitespace-nowrap ${
+            activeTab === 'audit'
+              ? 'bg-white/10 text-white font-semibold shadow-xs'
+              : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05]'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2.5">
+            <ScrollText className="w-4 h-4 shrink-0" />
+            Audit Log
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+              activeTab === 'audit'
+                ? 'bg-white/15 text-white'
+                : 'bg-white/[0.07] text-zinc-400'
+            }`}
+          >
+            {effectiveAuditLogs.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === 'cloud'}
           onClick={() => selectTab('cloud')}
           data-testid="tab-cloud-setup"
@@ -274,7 +395,11 @@ export function SuperAdminPanel({
           <div className="min-w-0">
             <p className="text-xs font-bold text-white truncate">ThaliDesk Super Admin</p>
             <p className="text-[11px] text-zinc-400 truncate">
-              {activeTab === 'restaurants' ? 'Restaurant Tenants' : 'Cloud Setup'}
+              {activeTab === 'restaurants'
+                ? 'Restaurant Tenants'
+                : activeTab === 'features'
+                  ? 'Feature Flags'
+                  : 'Cloud Setup'}
             </p>
           </div>
         </div>
@@ -322,7 +447,13 @@ export function SuperAdminPanel({
           <div>
             <p className="text-xs font-medium text-zinc-500">Platform Overview · Super Admin</p>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900 mt-0.5">
-              {activeTab === 'restaurants' ? 'Restaurant Tenants' : 'Cloud Setup'}
+              {activeTab === 'restaurants'
+                ? 'Restaurant Tenants'
+                : activeTab === 'features'
+                  ? 'Feature Flags'
+                  : activeTab === 'audit'
+                    ? 'Super Admin Audit Log'
+                    : 'Cloud Setup'}
             </h1>
           </div>
           {activeTab === 'restaurants' && (
@@ -355,6 +486,26 @@ export function SuperAdminPanel({
         <div className="p-4 sm:p-6 lg:p-8 max-w-[1320px] space-y-6">
           {activeTab === 'cloud' ? (
             <CloudSetupTab />
+          ) : activeTab === 'audit' ? (
+            <AuditLogDrawer
+              logs={effectiveAuditLogs}
+              restaurants={data.restaurants}
+              loading={auditLogsLoading}
+              onRefresh={onRefreshAuditLogs}
+            />
+          ) : activeTab === 'features' ? (
+            <FeatureFlagsTab
+              data={data}
+              dataMode={dataMode}
+              onUpdateTenantFeatures={
+                onUpdateTenantFeatures ??
+                ((restaurantId, patch) => {
+                  if (patch.planTier) {
+                    onUpdateRestaurant(restaurantId, { planTier: patch.planTier });
+                  }
+                })
+              }
+            />
           ) : (
             <>
               {/* KPI Cards — Stripe/Linear Single-Elevation Grid */}
@@ -452,7 +603,7 @@ export function SuperAdminPanel({
                     <thead>
                       <tr className="border-b border-zinc-100 bg-zinc-50/70 text-[11px] font-semibold text-zinc-500">
                         <th className="py-3 pl-5 pr-2">Restaurant</th>
-                        <th className="py-3 px-2">Slug</th>
+                        <th className="py-3 px-2">Routing &amp; Domains</th>
                         <th className="py-3 px-2 text-right">Fees &amp; GST</th>
                         <th className="py-3 px-2 text-right">Orders</th>
                         <th className="py-3 px-2">Status</th>
@@ -503,8 +654,11 @@ export function SuperAdminPanel({
                                     />
                                   </div>
                                   <div className="min-w-0">
-                                    <div className="font-semibold text-zinc-900 truncate">
-                                      {restaurant.name}
+                                    <div className="font-semibold text-zinc-900 truncate flex items-center gap-1.5">
+                                      <span className="truncate">{restaurant.name}</span>
+                                      <span className="px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200/70 text-[10px] font-semibold text-zinc-600 shrink-0">
+                                        {PLAN_TIER_META[normalizePlanTier(restaurant.planTier, 'growth')].label}
+                                      </span>
                                     </div>
                                     <div className="text-[11px] text-zinc-500 flex items-center gap-1 mt-0.5 whitespace-nowrap">
                                       <span>
@@ -522,19 +676,41 @@ export function SuperAdminPanel({
                               </td>
 
                               <td className="py-3.5 px-2 whitespace-nowrap">
-                                <div className="flex items-center gap-1">
-                                  <code className="text-[11px] font-mono text-zinc-800 bg-zinc-100/80 px-1.5 py-0.5 rounded-md">
-                                    /r/{restaurant.slug}
-                                  </code>
-                                  <Link
-                                    href={`/r/${restaurant.slug}`}
-                                    aria-label={`Open standalone storefront for ${restaurant.name}`}
-                                    title="Open standalone URL"
-                                    className="p-1 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition-colors"
-                                  >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                  </Link>
-                                </div>
+                                {(() => {
+                                  const urls = buildStorefrontUrls(
+                                    restaurant,
+                                    DEFAULT_PRIMARY_BASE_DOMAIN
+                                  );
+                                  return (
+                                    <div className="space-y-1">
+                                      <div className="flex items-center gap-1">
+                                        <code className="text-[11px] font-mono text-zinc-800 bg-zinc-100/80 px-1.5 py-0.5 rounded-md">
+                                          {urls.pathUrl}
+                                        </code>
+                                        <Link
+                                          href={urls.pathUrl}
+                                          aria-label={`Open standalone storefront for ${restaurant.name}`}
+                                          title="Open standalone URL"
+                                          className="p-1 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition-colors"
+                                        >
+                                          <ExternalLink className="w-3.5 h-3.5" />
+                                        </Link>
+                                      </div>
+                                      <div className="flex flex-col gap-0.5">
+                                        {urls.subdomainUrl && (
+                                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-amber-800 bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 rounded w-fit">
+                                            Sub: {restaurant.subdomain}.{DEFAULT_PRIMARY_BASE_DOMAIN}
+                                          </span>
+                                        )}
+                                        {urls.customDomainUrl && (
+                                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-blue-800 bg-blue-50 border border-blue-200/70 px-1.5 py-0.5 rounded w-fit">
+                                            Domain: {restaurant.customDomain}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
                               </td>
 
                               <td className="py-3.5 px-2 text-right whitespace-nowrap tabular-nums">
@@ -560,63 +736,159 @@ export function SuperAdminPanel({
                               </td>
 
                               <td className="py-3.5 px-2 whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onUpdateRestaurant(restaurant.id, {
-                                      isActive: !restaurant.isActive,
-                                    })
-                                  }
-                                  aria-label={
-                                    restaurant.isActive
-                                      ? `Suspend ${restaurant.name}`
-                                      : `Activate ${restaurant.name}`
-                                  }
-                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-all duration-150 ${
-                                    restaurant.isActive
-                                      ? 'border-emerald-200/80 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                      : 'border-rose-200/80 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                                  }`}
-                                >
-                                  <Power className="w-3 h-3" />
-                                  {restaurant.isActive ? 'Active' : 'Suspended'}
-                                </button>
+                                {(() => {
+                                  const billingStatus: BillingStatus =
+                                    restaurant.billingStatus ??
+                                    (restaurant.isActive ? 'active' : 'suspended');
+                                  const billingMeta =
+                                    billingStatus === 'suspended'
+                                      ? {
+                                          label: 'Suspended',
+                                          className:
+                                            'border-rose-200 bg-rose-50 text-rose-700',
+                                          Icon: Ban,
+                                        }
+                                      : billingStatus === 'past_due'
+                                        ? {
+                                            label: 'Past Due',
+                                            className:
+                                              'border-amber-300 bg-amber-50 text-amber-800',
+                                            Icon: Clock,
+                                          }
+                                        : {
+                                            label: 'Active',
+                                            className:
+                                              'border-emerald-200 bg-emerald-50 text-emerald-700',
+                                            Icon: CheckCircle2,
+                                          };
+                                  const BillingIcon = billingMeta.Icon;
+                                  return (
+                                    <div className="flex flex-col gap-1 items-start">
+                                      <span
+                                        data-testid={`billing-pill-${restaurant.id}`}
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${billingMeta.className}`}
+                                      >
+                                        <BillingIcon className="w-3 h-3" />
+                                        {billingMeta.label}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onUpdateRestaurant(restaurant.id, {
+                                            isActive: !restaurant.isActive,
+                                          })
+                                        }
+                                        aria-label={
+                                          restaurant.isActive
+                                            ? `Deactivate ${restaurant.name}`
+                                            : `Activate ${restaurant.name}`
+                                        }
+                                        className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-500 hover:text-zinc-900 transition-colors cursor-pointer"
+                                      >
+                                        <Power className="w-2.5 h-2.5" />
+                                        {restaurant.isActive ? 'Storefront Live' : 'Storefront Off'}
+                                      </button>
+                                    </div>
+                                  );
+                                })()}
                               </td>
 
                               <td className="py-3.5 pl-2 pr-5 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingRestaurant(restaurant);
-                                      setModalOpen(true);
-                                    }}
-                                    aria-label={`Edit fees and branding for ${restaurant.name}`}
-                                    className="h-8 px-2.5 rounded-lg border border-zinc-200/80 bg-white text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1 transition-colors"
-                                  >
-                                    <Settings2 className="w-3.5 h-3.5" />
-                                    <span className="hidden 2xl:inline">Edit Fees &amp; Branding</span>
-                                    <span className="2xl:hidden">Edit</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenOwnerPanel(restaurant.id)}
-                                    aria-label={`Open Owner Panel for ${restaurant.name}`}
-                                    className="h-8 px-2.5 rounded-lg border border-zinc-200/80 bg-white text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1 transition-colors"
-                                  >
-                                    <Store className="w-3.5 h-3.5" />
-                                    Owner
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenStorefront(restaurant.id)}
-                                    aria-label={`Open Storefront for ${restaurant.name}`}
-                                    className="h-8 px-2.5 rounded-lg bg-zinc-900 text-white text-[11px] font-semibold hover:bg-zinc-800 inline-flex items-center gap-1 transition-colors"
-                                  >
-                                    <Smartphone className="w-3.5 h-3.5" />
-                                    Storefront
-                                  </button>
-                                </div>
+                                {(() => {
+                                  const overridesMap = overridesArrayToMap(
+                                    data.tenantFeatureOverrides,
+                                    restaurant.id
+                                  );
+                                  const controlsEnabled = resolveEffectiveFeature(
+                                    'superadmin_controls',
+                                    restaurant.planTier ?? 'growth',
+                                    overridesMap
+                                  ).effective;
+                                  return (
+                                    <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                      {controlsEnabled ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            disabled={impersonatingId === restaurant.id}
+                                            onClick={async () => {
+                                              if (onStartImpersonation) {
+                                                setImpersonatingId(restaurant.id);
+                                                try {
+                                                  await onStartImpersonation(restaurant);
+                                                } finally {
+                                                  setImpersonatingId(null);
+                                                }
+                                              } else {
+                                                onOpenOwnerPanel(restaurant.id);
+                                              }
+                                            }}
+                                            data-testid={`impersonate-btn-${restaurant.id}`}
+                                            aria-label={`View as tenant for ${restaurant.name}`}
+                                            className="h-8 px-2.5 rounded-lg border border-amber-300 bg-amber-50 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1 transition-colors disabled:opacity-60 cursor-pointer"
+                                          >
+                                            <Eye className="w-3.5 h-3.5" />
+                                            <span>
+                                              {impersonatingId === restaurant.id
+                                                ? 'Opening…'
+                                                : 'View As Tenant'}
+                                            </span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setBillingError(null);
+                                              setBillingModalRestaurant(restaurant);
+                                            }}
+                                            data-testid={`billing-btn-${restaurant.id}`}
+                                            aria-label={`Manage billing status for ${restaurant.name}`}
+                                            className="h-8 px-2.5 rounded-lg border border-zinc-200/80 bg-white text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                          >
+                                            <CreditCard className="w-3.5 h-3.5" />
+                                            <span>Billing Status</span>
+                                          </button>
+                                        </>
+                                      ) : (
+                                        <span
+                                          data-testid={`controls-disabled-${restaurant.id}`}
+                                          className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-zinc-100 text-[11px] font-medium text-zinc-500 inline-flex items-center"
+                                        >
+                                          Controls Disabled (Flag OFF)
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingRestaurant(restaurant);
+                                          setModalOpen(true);
+                                        }}
+                                        aria-label={`Edit fees and branding for ${restaurant.name}`}
+                                        className="h-8 px-2.5 rounded-lg border border-zinc-200/80 bg-white text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1 transition-colors"
+                                      >
+                                        <Settings2 className="w-3.5 h-3.5" />
+                                        <span>Edit</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenOwnerPanel(restaurant.id)}
+                                        aria-label={`Open Owner Panel for ${restaurant.name}`}
+                                        className="h-8 px-2.5 rounded-lg border border-zinc-200/80 bg-white text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1 transition-colors"
+                                      >
+                                        <Store className="w-3.5 h-3.5" />
+                                        Owner
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenStorefront(restaurant.id)}
+                                        aria-label={`Open Storefront for ${restaurant.name}`}
+                                        className="h-8 px-2.5 rounded-lg bg-zinc-900 text-white text-[11px] font-semibold hover:bg-zinc-800 inline-flex items-center gap-1 transition-colors"
+                                      >
+                                        <Smartphone className="w-3.5 h-3.5" />
+                                        Storefront
+                                      </button>
+                                    </div>
+                                  );
+                                })()}
                               </td>
                             </tr>
                           );
@@ -636,6 +908,8 @@ export function SuperAdminPanel({
         open={modalOpen}
         editingRestaurant={editingRestaurant}
         existingSlugs={existingSlugs}
+        existingSubdomains={existingSubdomains}
+        existingCustomDomains={existingCustomDomains}
         onClose={() => {
           setModalOpen(false);
           setEditingRestaurant(null);
@@ -644,6 +918,45 @@ export function SuperAdminPanel({
         onUploadAsset={onUploadAsset}
         cloudMode={isCloud}
       />
+
+      {billingModalRestaurant && (
+        <BillingStatusModal
+          restaurant={billingModalRestaurant}
+          saving={billingSaving}
+          error={billingError}
+          onClose={() => {
+            if (!billingSaving) {
+              setBillingModalRestaurant(null);
+              setBillingError(null);
+            }
+          }}
+          onSubmit={async (payload) => {
+            if (!onUpdateBillingStatus) {
+              onUpdateRestaurant(billingModalRestaurant.id, {
+                billingStatus: payload.billingStatus,
+                suspendedReason:
+                  payload.billingStatus === 'active' ? '' : payload.reason,
+              });
+              setBillingModalRestaurant(null);
+              return;
+            }
+            setBillingSaving(true);
+            setBillingError(null);
+            try {
+              await onUpdateBillingStatus(billingModalRestaurant, payload);
+              setBillingModalRestaurant(null);
+            } catch (err) {
+              setBillingError(
+                err instanceof Error
+                  ? err.message
+                  : 'Unable to update billing status.'
+              );
+            } finally {
+              setBillingSaving(false);
+            }
+          }}
+        />
+      )}
 
       {/* Reset Demo Data Confirmation Dialog */}
       {confirmResetOpen && (

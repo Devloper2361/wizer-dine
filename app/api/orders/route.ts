@@ -4,10 +4,18 @@ import {
   FIELD_LIMITS,
   MAX_ORDER_PAYLOAD_BYTES,
   OrderValidationError,
+  constantTimeEquals,
   createRateLimiter,
+  isValidDineInPin,
+  isValidIndianPincode,
+  normalizeServiceablePincodes,
+  resolveActiveTableByToken,
   sanitizeCookingNote,
   sanitizeCustomerName,
   sanitizeDeliveryAddress,
+  sanitizeDeliveryInstructions,
+  sanitizeDeliveryLandmark,
+  sanitizeDeliveryPincode,
   sanitizeDineInPin,
   sanitizeIndianPhone,
   sanitizeOrderId,
@@ -20,17 +28,40 @@ import {
   type IncomingPublicOrderRequest,
 } from '@/src/lib/security';
 import { checkDistributedRateLimit, getClientIpKey } from '@/src/lib/rateLimit';
-import { isValidIndianMobile } from '@/src/lib/billing';
+import {
+  calculateBill,
+  isValidIndianMobile,
+  normalizePaymentModes,
+  roundCurrency,
+} from '@/src/lib/billing';
+import {
+  generatePickupCode,
+  validateScheduledPickupSlot,
+} from '@/src/lib/pickupSlots';
+import {
+  buildOrderPaymentSplits,
+  setLocalOrderSplitsOverride,
+  validateMixedTenderSplits,
+} from '@/src/lib/paymentSplits';
 import {
   mapCouponFromRow,
   mapMenuItemFromRow,
   mapOrderFromRow,
+  mapOrderPaymentSplitToInsertRow,
   mapRestaurantFromRow,
   type CouponRow,
   type MenuItemRow,
   type OrderRow,
   type RestaurantRow,
 } from '@/src/lib/supabaseMappers';
+import { readServerSupabaseConfig } from '@/src/lib/supabase';
+import {
+  checkBillingAllowsPublicWrites,
+  getLocalBillingState,
+} from '@/src/lib/impersonation';
+import { assertTenantFeatureEnabled } from '@/src/lib/featureGuard';
+import { applyLocalDynamicOverridesToMenu } from '@/src/lib/dynamicMenu';
+import { createSeedData } from '@/src/data/seed';
 
 // Sliding-window rate limiter: max 5 public orders per IP/session per 10 minutes
 const ORDER_RATE_LIMIT_MAX = 5;
@@ -39,26 +70,6 @@ const orderRateLimiter = createRateLimiter({
   maxRequests: ORDER_RATE_LIMIT_MAX,
   windowMs: ORDER_RATE_LIMIT_WINDOW_MS,
 });
-
-function readServerSupabaseConfig(): { url: string; anonKey: string } | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    ''
-  ).trim();
-  const anonKey = (
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    ''
-  ).trim();
-  if (!url || !anonKey || anonKey.length < 20) return null;
-  try {
-    new URL(url);
-    return { url, anonKey };
-  } catch {
-    return null;
-  }
-}
 
 export async function POST(req: NextRequest) {
   const clientKey = getClientIpKey(req.headers);
@@ -143,6 +154,38 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const orderType = body.orderType;
+  if (orderType !== 'delivery' && orderType !== 'pickup' && orderType !== 'dine_in') {
+    return NextResponse.json(
+      { error: 'Invalid order type.', code: 'INVALID_ORDER_TYPE' },
+      { status: 400 }
+    );
+  }
+
+  // Strictly enforce channel_delivery / channel_takeaway / channel_qr_dinein feature flags FIRST
+  if (orderType === 'delivery') {
+    const featureGate = await assertTenantFeatureEnabled(restaurantId, 'channel_delivery');
+    if (!featureGate.allowed) {
+      return featureGate.response;
+    }
+  }
+  if (orderType === 'pickup') {
+    const featureGate = await assertTenantFeatureEnabled(restaurantId, 'channel_takeaway');
+    if (!featureGate.allowed) {
+      return featureGate.response;
+    }
+  }
+  if (orderType === 'dine_in') {
+    const featureGate = await assertTenantFeatureEnabled(restaurantId, 'channel_qr_dinein');
+    if (!featureGate.allowed) {
+      return featureGate.response;
+    }
+  }
+  const menuDynamicGate = await assertTenantFeatureEnabled(restaurantId, 'menu_dynamic');
+  const menuDynamicEnabled = menuDynamicGate.allowed;
+  const paymentsSplitGate = await assertTenantFeatureEnabled(restaurantId, 'payments_split');
+  const paymentsSplitEnabled = paymentsSplitGate.allowed;
+
   const rawItems = body.items;
   const limitCheck = validateOrderPayloadLimits(payloadByteLength, rawItems);
   if (!limitCheck.ok) {
@@ -220,19 +263,28 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const orderType = body.orderType;
-  if (orderType !== 'delivery' && orderType !== 'pickup' && orderType !== 'dine_in') {
+  const paymentMethod = body.paymentMethod;
+  if (
+    paymentMethod !== 'upi_qr' &&
+    paymentMethod !== 'counter_cash' &&
+    paymentMethod !== 'card'
+  ) {
     return NextResponse.json(
-      { error: 'Invalid order type.', code: 'INVALID_ORDER_TYPE' },
+      { error: 'Invalid payment method.', code: 'INVALID_PAYMENT_METHOD' },
       { status: 400 }
     );
   }
 
-  const paymentMethod = body.paymentMethod;
-  if (paymentMethod !== 'upi_qr' && paymentMethod !== 'counter_cash') {
+  const hasSubmittedSplits =
+    Array.isArray(body.paymentSplits) && body.paymentSplits.length > 0;
+  if (!paymentsSplitEnabled && (paymentMethod === 'card' || hasSubmittedSplits)) {
     return NextResponse.json(
-      { error: 'Invalid payment method.', code: 'INVALID_PAYMENT_METHOD' },
-      { status: 400 }
+      {
+        error: 'Multi-mode card & split payments are currently disabled for this restaurant.',
+        code: 'FEATURE_DISABLED',
+        featureKey: 'payments_split',
+      },
+      { status: 403 }
     );
   }
 
@@ -260,11 +312,34 @@ export async function POST(req: NextRequest) {
 
   const deliveryAddress =
     orderType === 'delivery' ? sanitizeDeliveryAddress(body.deliveryAddress) : '';
+  const deliveryLandmark =
+    orderType === 'delivery' ? sanitizeDeliveryLandmark(body.deliveryLandmark) : '';
+  const deliveryInstructions =
+    orderType === 'delivery'
+      ? sanitizeDeliveryInstructions(body.deliveryInstructions)
+      : '';
+  const rawDeliveryPincode =
+    orderType === 'delivery' &&
+    (typeof body.deliveryPincode === 'string' || typeof body.deliveryPincode === 'number')
+      ? String(body.deliveryPincode).trim()
+      : '';
+  const deliveryPincode =
+    orderType === 'delivery' ? sanitizeDeliveryPincode(rawDeliveryPincode) : '';
+
   if (orderType === 'delivery' && deliveryAddress.length < 5) {
     return NextResponse.json(
       {
         error: 'Please enter a valid delivery address.',
         code: 'INVALID_DELIVERY_ADDRESS',
+      },
+      { status: 400 }
+    );
+  }
+  if (orderType === 'delivery' && rawDeliveryPincode && !/^\d{6}$/.test(rawDeliveryPincode)) {
+    return NextResponse.json(
+      {
+        error: 'Please enter a valid 6-digit Indian PIN code.',
+        code: 'OUT_OF_DELIVERY_ZONE',
       },
       { status: 400 }
     );
@@ -285,14 +360,34 @@ export async function POST(req: NextRequest) {
   const dineInPin =
     orderType === 'dine_in' ? sanitizeDineInPin(body.dineInPin) : '';
 
+  const submittedDeliveryFee =
+    orderType === 'delivery'
+      ? body.deliveryFee !== undefined && body.deliveryFee !== null
+        ? Number(body.deliveryFee)
+        : body.submittedDeliveryFee !== undefined && body.submittedDeliveryFee !== null
+          ? Number(body.submittedDeliveryFee)
+          : undefined
+      : undefined;
+
+  const isScheduled = orderType === 'pickup' && Boolean(body.isScheduled);
+  const scheduledFor =
+    isScheduled && typeof body.scheduledFor === 'string'
+      ? sanitizeText(body.scheduledFor, 64)
+      : '';
+
   const sanitizedRequest: IncomingPublicOrderRequest = {
     orderId: typeof body.orderId === 'string' ? sanitizeOrderId(body.orderId) : undefined,
     restaurantId,
     customerName,
     customerPhone,
     deliveryAddress: deliveryAddress || undefined,
+    deliveryLandmark: deliveryLandmark || undefined,
+    deliveryPincode: deliveryPincode || undefined,
+    deliveryInstructions: deliveryInstructions || undefined,
     orderType,
-    // Intentionally ignore client-supplied tableNumber for dine_in orders.
+    isScheduled: isScheduled ? true : undefined,
+    scheduledFor: isScheduled && scheduledFor ? scheduledFor : undefined,
+    // Intentionally ignore client-supplied tableNumber for dine_in orders & client pickupCode.
     tableToken: orderType === 'dine_in' ? tableToken : undefined,
     dineInPin: orderType === 'dine_in' && dineInPin ? dineInPin : undefined,
     paymentMethod,
@@ -307,6 +402,10 @@ export async function POST(req: NextRequest) {
       body.loyaltyRedeemed !== undefined && body.loyaltyRedeemed !== null
         ? Number(body.loyaltyRedeemed)
         : 0,
+    submittedDeliveryFee:
+      submittedDeliveryFee !== undefined && Number.isFinite(submittedDeliveryFee)
+        ? submittedDeliveryFee
+        : undefined,
     submittedGrandTotal:
       body.submittedGrandTotal !== undefined && body.submittedGrandTotal !== null
         ? Number(body.submittedGrandTotal)
@@ -316,12 +415,366 @@ export async function POST(req: NextRequest) {
 
   const supabaseConfig = readServerSupabaseConfig();
   if (!supabaseConfig) {
-    // Demo Mode: server still enforced rate limit, input sanitization, and structural anti-tampering.
-    // Client finishes authoritative validation & pricing against local tenant state via validateAndPriceOrder.
+    const localBilling = getLocalBillingState(restaurantId);
+    const billingCheck = checkBillingAllowsPublicWrites(localBilling.billingStatus);
+    if (!billingCheck.allowed) {
+      return billingCheck.response;
+    }
+
+    const seed = createSeedData();
+    const localSeedRestaurant = seed.restaurants.find((r) => r.id === restaurantId);
+    if (localSeedRestaurant) {
+      const localModes = normalizePaymentModes(localSeedRestaurant.paymentModes);
+      if (paymentMethod === 'upi_qr' && !localModes.upi_qr) {
+        return NextResponse.json(
+          {
+            error: 'UPI QR payment is currently disabled for this restaurant.',
+            code: 'PAYMENT_MODE_DISABLED',
+          },
+          { status: 400 }
+        );
+      }
+      if (
+        paymentMethod === 'card' &&
+        (localModes.card === false || localSeedRestaurant.paymentGatewayProvider === 'none')
+      ) {
+        return NextResponse.json(
+          {
+            error: 'Card / Netbanking payment is currently disabled for this restaurant.',
+            code: 'PAYMENT_MODE_DISABLED',
+          },
+          { status: 400 }
+        );
+      }
+      if (paymentMethod === 'counter_cash' && !localModes.pay_at_counter) {
+        return NextResponse.json(
+          {
+            error: 'Pay at Counter / Cash is currently disabled for this restaurant.',
+            code: 'PAYMENT_MODE_DISABLED',
+          },
+          { status: 400 }
+        );
+      }
+    }
+    const localMenu = applyLocalDynamicOverridesToMenu(restaurantId, seed.menuItems);
+    const localMenuById = new Map(
+      localMenu
+        .filter((m) => m.restaurantId === restaurantId)
+        .map((m) => [m.id, m])
+    );
+
+    // Module #10: Real-time Out-of-Stock & Dynamic Menu soft-disable guards
+    for (const line of items) {
+      const menuItem = localMenuById.get(line.menuItemId);
+      if (!menuItem) continue;
+      if (menuDynamicEnabled && !menuItem.inStock) {
+        return NextResponse.json(
+          {
+            error: `Item '${menuItem.name}' is currently out of stock.`,
+            code: 'ITEM_OUT_OF_STOCK',
+            itemId: menuItem.id,
+          },
+          { status: 409 }
+        );
+      }
+      if (!menuDynamicEnabled) {
+        const hasVariant = Boolean(
+          line.selectedVariantName && line.selectedVariantName.trim()
+        );
+        const hasAddons = Boolean(
+          line.selectedAddonNames && line.selectedAddonNames.length > 0
+        );
+        if (menuItem.isCombo || hasVariant || hasAddons) {
+          return NextResponse.json(
+            {
+              error: 'Dynamic menu options are currently disabled for this restaurant.',
+              code: 'FEATURE_DISABLED',
+              featureKey: 'menu_dynamic',
+            },
+            { status: 403 }
+          );
+        }
+      }
+    }
+
+    // Local Prototype Mode: also verify serviceablePincodes and deliveryFee tampering
+    // against seeded restaurant config when present (without restricting custom local edits).
+    if (orderType === 'delivery') {
+      const seedRestaurant = localSeedRestaurant;
+      if (seedRestaurant) {
+        const allowedPincodes = normalizeServiceablePincodes(
+          seedRestaurant.serviceablePincodes
+        );
+        if (allowedPincodes.length > 0) {
+          if (!isValidIndianPincode(deliveryPincode)) {
+            return NextResponse.json(
+              {
+                error:
+                  'Please enter a valid 6-digit Indian PIN code to check delivery serviceability.',
+                code: 'OUT_OF_DELIVERY_ZONE',
+              },
+              { status: 400 }
+            );
+          }
+          if (!allowedPincodes.includes(deliveryPincode)) {
+            return NextResponse.json(
+              {
+                error: `Sorry, this restaurant does not deliver to PIN code ${deliveryPincode} yet.`,
+                code: 'OUT_OF_DELIVERY_ZONE',
+              },
+              { status: 400 }
+            );
+          }
+        }
+        if (sanitizedRequest.submittedDeliveryFee !== undefined) {
+          const seedMenuById = localMenuById;
+          const allItemsKnown = items.every((line) => seedMenuById.has(line.menuItemId));
+          if (allItemsKnown) {
+            const estSubtotal = roundCurrency(
+              items.reduce((sum, line) => {
+                const menu = seedMenuById.get(line.menuItemId)!;
+                const variantPrice = line.selectedVariantName
+                  ? menu.variants?.find(
+                      (v) =>
+                        v.name.toLowerCase() ===
+                        line.selectedVariantName!.toLowerCase()
+                    )?.price
+                  : undefined;
+                const addonTotal = (line.selectedAddonNames ?? []).reduce(
+                  (aSum, addonName) => {
+                    const matched = menu.addons?.find(
+                      (a) => a.name.toLowerCase() === addonName.toLowerCase()
+                    );
+                    return aSum + (matched ? matched.price : 0);
+                  },
+                  0
+                );
+                return sum + ((variantPrice ?? menu.price) + addonTotal) * line.qty;
+              }, 0)
+            );
+            const expectedBill = calculateBill({
+              subtotal: estSubtotal,
+              deliveryFee: seedRestaurant.deliveryFee,
+              freeDeliveryAbove: seedRestaurant.freeDeliveryAbove,
+              packagingFee: seedRestaurant.packagingFee,
+              gstPercent: seedRestaurant.gstPercent,
+              orderType: 'delivery',
+            });
+            if (
+              Math.abs(
+                roundCurrency(sanitizedRequest.submittedDeliveryFee) -
+                  expectedBill.deliveryFee
+              ) > 0.05 &&
+              sanitizedRequest.submittedDeliveryFee < seedRestaurant.deliveryFee
+            ) {
+              return NextResponse.json(
+                {
+                  error:
+                    'Delivery fee does not match current restaurant pricing. Please refresh your cart and try again.',
+                  code: 'DELIVERY_FEE_TAMPERING',
+                },
+                { status: 400 }
+              );
+            }
+          }
+        }
+      }
+    }
+
+    let localPickupCode: string | undefined;
+    if (orderType === 'pickup') {
+      localPickupCode = generatePickupCode();
+      if (isScheduled) {
+        const seedRestaurant = seed.restaurants.find((r) => r.id === restaurantId);
+        if (seedRestaurant) {
+          if (seedRestaurant.allowScheduledPreorders === false) {
+            return NextResponse.json(
+              {
+                error: 'Scheduled pre-orders are currently disabled for this restaurant.',
+                code: 'PREORDERS_DISABLED',
+              },
+              { status: 400 }
+            );
+          }
+          const slotCheck = validateScheduledPickupSlot({
+            openingTime: seedRestaurant.openingTime,
+            closingTime: seedRestaurant.closingTime,
+            estimatedPickupMins: seedRestaurant.estimatedPickupMins,
+            slotIntervalMins: seedRestaurant.preorderSlotIntervalMins,
+            maxDaysAhead: seedRestaurant.preorderMaxDaysAhead,
+            scheduledForIso: scheduledFor,
+          });
+          if (!slotCheck.valid) {
+            return NextResponse.json(
+              { error: slotCheck.error, code: slotCheck.code },
+              { status: 400 }
+            );
+          }
+          sanitizedRequest.scheduledFor = slotCheck.normalizedIso;
+        } else if (!scheduledFor) {
+          return NextResponse.json(
+            {
+              error: 'Please choose a valid pickup time slot.',
+              code: 'INVALID_SCHEDULE_SLOT',
+            },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
+    let localDineInTableNumber: string | undefined;
+    let localDineInServiceChargeAmount: number | undefined;
+    if (orderType === 'dine_in') {
+      const seedRestaurant = seed.restaurants.find((r) => r.id === restaurantId);
+      const verifiedTable = resolveActiveTableByToken({
+        tables: seed.tables,
+        restaurantId,
+        tableToken,
+      });
+      if (!verifiedTable) {
+        return NextResponse.json(
+          {
+            error: 'Invalid or expired table QR. Please scan the QR code on your table.',
+            code: 'INVALID_TABLE_TOKEN',
+          },
+          { status: 400 }
+        );
+      }
+      localDineInTableNumber = verifiedTable.tableNumber;
+
+      if (seedRestaurant) {
+        const payAtTableAllowed = seedRestaurant.dineInPayAtTable !== false;
+        const payAtCounterAllowed = seedRestaurant.dineInPayAtCounter !== false;
+        if (paymentMethod === 'upi_qr' && !payAtTableAllowed) {
+          return NextResponse.json(
+            {
+              error: 'Pay-at-Table UPI QR is currently disabled for dine-in orders.',
+              code: 'PAYMENT_MODE_DISABLED',
+            },
+            { status: 400 }
+          );
+        }
+        if (paymentMethod === 'counter_cash' && !payAtCounterAllowed) {
+          return NextResponse.json(
+            {
+              error: 'Pay at Counter is currently disabled for dine-in orders.',
+              code: 'PAYMENT_MODE_DISABLED',
+            },
+            { status: 400 }
+          );
+        }
+        if (seedRestaurant.requireDineInPin) {
+          const expectedPin = sanitizeDineInPin(seedRestaurant.dineInPin);
+          if (
+            !isValidDineInPin(expectedPin) ||
+            !isValidDineInPin(dineInPin) ||
+            !constantTimeEquals(dineInPin, expectedPin)
+          ) {
+            return NextResponse.json(
+              {
+                error: 'Invalid 4-digit Table PIN. Please ask your server for today’s Dine-In PIN.',
+                code: 'INVALID_DINE_IN_PIN',
+              },
+              { status: 400 }
+            );
+          }
+        }
+        const seedMenuById = localMenuById;
+        if (items.every((line) => seedMenuById.has(line.menuItemId))) {
+          const estSubtotal = roundCurrency(
+            items.reduce((sum, line) => {
+              const menu = seedMenuById.get(line.menuItemId)!;
+              const variantPrice = line.selectedVariantName
+                ? menu.variants?.find(
+                    (v) =>
+                      v.name.toLowerCase() ===
+                      line.selectedVariantName!.toLowerCase()
+                  )?.price
+                : undefined;
+              const addonTotal = (line.selectedAddonNames ?? []).reduce(
+                (aSum, addonName) => {
+                  const matched = menu.addons?.find(
+                    (a) => a.name.toLowerCase() === addonName.toLowerCase()
+                  );
+                  return aSum + (matched ? matched.price : 0);
+                },
+                0
+              );
+              return sum + ((variantPrice ?? menu.price) + addonTotal) * line.qty;
+            }, 0)
+          );
+          const expectedBill = calculateBill({
+            subtotal: estSubtotal,
+            deliveryFee: seedRestaurant.deliveryFee,
+            packagingFee: seedRestaurant.packagingFee,
+            serviceChargePercent: seedRestaurant.dineInServiceChargePercent,
+            gstPercent: seedRestaurant.gstPercent,
+            orderType: 'dine_in',
+          });
+          localDineInServiceChargeAmount = expectedBill.serviceChargeAmount ?? 0;
+        } else {
+          localDineInServiceChargeAmount = 0;
+        }
+      }
+    }
+
+    let localValidatedSplits = undefined;
+    if (hasSubmittedSplits && paymentsSplitEnabled) {
+      const splitBaseTotal =
+        sanitizedRequest.submittedGrandTotal !== undefined &&
+        Number.isFinite(sanitizedRequest.submittedGrandTotal) &&
+        sanitizedRequest.submittedGrandTotal > 0
+          ? sanitizedRequest.submittedGrandTotal
+          : 0;
+      if (splitBaseTotal <= 0) {
+        return NextResponse.json(
+          {
+            error: 'Order grand total is required when submitting payment splits.',
+            code: 'INVALID_ORDER_TOTAL',
+          },
+          { status: 400 }
+        );
+      }
+      const splitCheck = validateMixedTenderSplits(splitBaseTotal, body.paymentSplits);
+      if (!splitCheck.ok) {
+        return NextResponse.json(
+          { error: splitCheck.error, code: splitCheck.code },
+          { status: 400 }
+        );
+      }
+      const orderIdForSplits = sanitizedRequest.orderId || `ORD-${Date.now().toString(36).toUpperCase()}`;
+      localValidatedSplits = buildOrderPaymentSplits({
+        orderId: orderIdForSplits,
+        restaurantId,
+        splitMode: 'mixed_tender',
+        shares: splitCheck.legs.map((leg) => ({
+          label: leg.label,
+          paymentMethod: leg.paymentMethod,
+          amount: leg.amount,
+          transactionRef: leg.transactionRef,
+          status: 'pending',
+        })),
+      });
+      setLocalOrderSplitsOverride(orderIdForSplits, localValidatedSplits);
+    }
+
+    // Demo Mode: server still enforced feature flag, billing kill-switch, rate limit,
+    // input sanitization, and structural anti-tampering.
     return NextResponse.json(
       {
         mode: 'local',
         sanitized: sanitizedRequest,
+        ...(localValidatedSplits ? { paymentSplits: localValidatedSplits } : {}),
+        ...(orderType === 'pickup' ? { deliveryFee: 0, pickupCode: localPickupCode } : {}),
+        ...(orderType === 'dine_in'
+          ? {
+              deliveryFee: 0,
+              packagingFee: 0,
+              tableNumber: localDineInTableNumber,
+              serviceChargeAmount: localDineInServiceChargeAmount ?? 0,
+            }
+          : {}),
       },
       {
         status: 200,
@@ -363,7 +816,44 @@ export async function POST(req: NextRequest) {
     }
 
     const restaurant = mapRestaurantFromRow(restRes.data as RestaurantRow);
+    const cloudBillingCheck = checkBillingAllowsPublicWrites(restaurant.billingStatus);
+    if (!cloudBillingCheck.allowed) {
+      return cloudBillingCheck.response;
+    }
     const menuItems = ((menuRes.data ?? []) as MenuItemRow[]).map(mapMenuItemFromRow);
+    const cloudMenuById = new Map(menuItems.map((m) => [m.id, m]));
+    for (const line of items) {
+      const menuItem = cloudMenuById.get(line.menuItemId);
+      if (!menuItem) continue;
+      if (menuDynamicEnabled && !menuItem.inStock) {
+        return NextResponse.json(
+          {
+            error: `Item '${menuItem.name}' is currently out of stock.`,
+            code: 'ITEM_OUT_OF_STOCK',
+            itemId: menuItem.id,
+          },
+          { status: 409 }
+        );
+      }
+      if (!menuDynamicEnabled) {
+        const hasVariant = Boolean(
+          line.selectedVariantName && line.selectedVariantName.trim()
+        );
+        const hasAddons = Boolean(
+          line.selectedAddonNames && line.selectedAddonNames.length > 0
+        );
+        if (menuItem.isCombo || hasVariant || hasAddons) {
+          return NextResponse.json(
+            {
+              error: 'Dynamic menu options are currently disabled for this restaurant.',
+              code: 'FEATURE_DISABLED',
+              featureKey: 'menu_dynamic',
+            },
+            { status: 403 }
+          );
+        }
+      }
+    }
     const coupons = ((couponRes.data ?? []) as CouponRow[]).map(mapCouponFromRow);
 
     let verifiedTables = undefined;
@@ -416,8 +906,13 @@ export async function POST(req: NextRequest) {
       p_customer_name: validated.customerName,
       p_customer_phone: validated.customerPhone,
       p_delivery_address: validated.deliveryAddress ?? null,
+      p_delivery_landmark: validated.deliveryLandmark ?? null,
+      p_delivery_pincode: validated.deliveryPincode ?? null,
+      p_delivery_instructions: validated.deliveryInstructions ?? null,
       p_order_type: validated.orderType,
       p_table_number: null,
+      p_is_scheduled: Boolean(validated.isScheduled),
+      p_scheduled_for: validated.scheduledFor ?? null,
       p_payment_method: validated.paymentMethod,
       p_payment_status: sanitizedRequest.paymentStatus ?? null,
       p_upi_ref: validated.upiRef ?? null,
@@ -437,9 +932,22 @@ export async function POST(req: NextRequest) {
     });
 
     if (rpcError || !rpcOrder) {
+      const msg = rpcError?.message || 'Unable to place order at this time.';
+      if (msg.includes('ITEM_OUT_OF_STOCK')) {
+        return NextResponse.json(
+          { error: msg.replace(/^.*ITEM_OUT_OF_STOCK:\s*/i, ''), code: 'ITEM_OUT_OF_STOCK' },
+          { status: 409 }
+        );
+      }
+      if (msg.includes('FEATURE_DISABLED')) {
+        return NextResponse.json(
+          { error: msg.replace(/^.*FEATURE_DISABLED:\s*/i, ''), code: 'FEATURE_DISABLED' },
+          { status: 403 }
+        );
+      }
       return NextResponse.json(
         {
-          error: rpcError?.message || 'Unable to place order at this time.',
+          error: msg,
           code: 'ORDER_REJECTED',
         },
         { status: 400 }
@@ -447,6 +955,31 @@ export async function POST(req: NextRequest) {
     }
 
     const order = mapOrderFromRow(rpcOrder as OrderRow);
+    if (hasSubmittedSplits && paymentsSplitEnabled) {
+      const splitCheck = validateMixedTenderSplits(order.grandTotal, body.paymentSplits);
+      if (!splitCheck.ok) {
+        return NextResponse.json(
+          { error: splitCheck.error, code: splitCheck.code },
+          { status: 400 }
+        );
+      }
+      const builtSplits = buildOrderPaymentSplits({
+        orderId: order.id,
+        restaurantId: order.restaurantId,
+        splitMode: 'mixed_tender',
+        shares: splitCheck.legs.map((leg) => ({
+          label: leg.label,
+          paymentMethod: leg.paymentMethod,
+          amount: leg.amount,
+          transactionRef: leg.transactionRef,
+          status: 'pending',
+        })),
+      });
+      await supabase
+        .from('order_payment_splits')
+        .insert(builtSplits.map(mapOrderPaymentSplitToInsertRow));
+      order.paymentSplits = builtSplits;
+    }
     return NextResponse.json(
       { mode: 'supabase', order },
       {

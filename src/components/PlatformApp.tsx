@@ -7,6 +7,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { dataService } from '@/src/services/dataService';
 import { playOrderNotificationChime } from '@/src/lib/supabase';
 import { filterByRestaurant, getCartForRestaurant } from '@/src/lib/billing';
+import { overridesArrayToMap, resolveEffectiveFeature } from '@/src/lib/featureFlags';
+import type { OrderTrackingPatch } from '@/src/lib/orderTracking';
 import { DeveloperSwitcherBar } from '@/src/components/DeveloperSwitcherBar';
 import { SuperAdminPanel } from '@/src/components/admin/SuperAdminPanel';
 import { OwnerPanel } from '@/src/components/owner/OwnerPanel';
@@ -14,12 +16,14 @@ import type { CreateDirectOrderPayload } from '@/src/components/owner/CounterPos
 import { CustomerStorefront } from '@/src/components/storefront/CustomerStorefront';
 import { AuthModal } from '@/src/components/auth/AuthModal';
 import type {
+  BillingStatus,
   BulkMenuImportItem,
   CartByRestaurant,
   Coupon,
   CouponDiscountType,
   CreateRestaurantInput,
   DataMode,
+  ImpersonationSession,
   MenuItem,
   MenuItemAddon,
   MenuItemVariant,
@@ -30,10 +34,12 @@ import type {
   OwnerTab,
   PaymentMethod,
   PaymentStatus,
+  PlanTier,
   PlatformData,
   PortalView,
   Restaurant,
   StaffMembership,
+  SuperAdminAuditLog,
 } from '@/src/types';
 
 interface PlatformAppProps {
@@ -72,6 +78,13 @@ export function PlatformApp({
   const [session, setSession] = useState<Session | null>(null);
   const [memberships, setMemberships] = useState<StaffMembership[]>([]);
   const [authReady, setAuthReady] = useState<boolean>(!isCloud);
+
+  // Module #6: Super Admin Impersonation & Audit Logs
+  const [impersonationSession, setImpersonationSession] =
+    useState<ImpersonationSession | null>(null);
+  const [exitingImpersonation, setExitingImpersonation] = useState(false);
+  const [remoteAuditLogs, setRemoteAuditLogs] = useState<SuperAdminAuditLog[] | null>(null);
+  const [auditLogsLoading, setAuditLogsLoading] = useState(false);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -169,6 +182,156 @@ export function PlatformApp({
       unsubscribeAuth();
     };
   }, [initialSlug, isCloud]);
+
+  // Hydrate any active impersonation session from server cookie/store (async, zero sync setState)
+  useEffect(() => {
+    let active = true;
+    fetch('/api/admin/impersonation', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok || !active) return;
+        const json = (await res.json()) as { session?: ImpersonationSession | null };
+        if (!active) return;
+        if (json.session) {
+          setImpersonationSession(json.session);
+          if (!hideSwitcher) {
+            setSelectedRestaurantId(json.session.tenantId);
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore offline/network issues cleanly
+      });
+    return () => {
+      active = false;
+    };
+  }, [hideSwitcher]);
+
+  const handleRefreshAuditLogs = async () => {
+    setAuditLogsLoading(true);
+    try {
+      const headers: Record<string, string> = {};
+      if (isCloud && session?.access_token) {
+        headers.Authorization = `Bearer ${session.access_token}`;
+      }
+      const res = await fetch('/api/admin/audit-logs', {
+        headers,
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as { logs?: SuperAdminAuditLog[] };
+      if (Array.isArray(json.logs)) {
+        setRemoteAuditLogs(json.logs);
+      }
+    } finally {
+      setAuditLogsLoading(false);
+    }
+  };
+
+  const handleStartImpersonation = async (restaurant: Restaurant) => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (isCloud && session?.access_token) {
+      headers.Authorization = `Bearer ${session.access_token}`;
+    }
+    const res = await fetch(
+      `/api/admin/tenants/${encodeURIComponent(restaurant.id)}/impersonate`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          restaurantName: restaurant.name,
+          slug: restaurant.slug,
+        }),
+      }
+    );
+    const json = (await res.json().catch(() => ({}))) as {
+      session?: ImpersonationSession;
+      auditLog?: SuperAdminAuditLog;
+      error?: string;
+    };
+    if (!res.ok || !json.session) {
+      showToast(json.error || 'Unable to start impersonation session.');
+      return;
+    }
+    setImpersonationSession(json.session);
+    if (json.auditLog && data) {
+      setData(dataService.appendAuditLogLocal(data, json.auditLog));
+    }
+    setSelectedRestaurantId(restaurant.id);
+    setOwnerInitialTab('menu');
+    setActivePortal('owner');
+    showToast(`Impersonating ${restaurant.name}`);
+  };
+
+  const handleExitImpersonation = async () => {
+    if (!impersonationSession) return;
+    setExitingImpersonation(true);
+    try {
+      const headers: Record<string, string> = {};
+      if (isCloud && session?.access_token) {
+        headers.Authorization = `Bearer ${session.access_token}`;
+      }
+      const res = await fetch(
+        `/api/admin/tenants/${encodeURIComponent(impersonationSession.tenantId)}/impersonate`,
+        { method: 'DELETE', headers }
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        auditLog?: SuperAdminAuditLog | null;
+      };
+      if (json.auditLog && data) {
+        setData(dataService.appendAuditLogLocal(data, json.auditLog));
+      }
+    } finally {
+      setImpersonationSession(null);
+      setExitingImpersonation(false);
+      setActivePortal('admin');
+      showToast('Exited impersonation mode.');
+    }
+  };
+
+  const handleUpdateBillingStatus = async (
+    restaurant: Restaurant,
+    payload: { billingStatus: BillingStatus; reason: string }
+  ) => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (isCloud && session?.access_token) {
+      headers.Authorization = `Bearer ${session.access_token}`;
+    }
+    const res = await fetch(
+      `/api/admin/tenants/${encodeURIComponent(restaurant.id)}/billing-status`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(payload),
+      }
+    );
+    const json = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      auditLog?: SuperAdminAuditLog;
+    };
+    if (!res.ok) {
+      throw new Error(json.error || `Failed to update billing status (HTTP ${res.status}).`);
+    }
+    if (data) {
+      setData(
+        dataService.updateBillingStatusLocal(data, restaurant.id, {
+          billingStatus: payload.billingStatus,
+          reason: payload.reason,
+          actorId: session?.user?.id || 'local_super_admin',
+          auditLog: json.auditLog,
+        })
+      );
+    }
+    if (remoteAuditLogs && json.auditLog) {
+      setRemoteAuditLogs([json.auditLog, ...remoteAuditLogs]);
+    }
+    const label =
+      payload.billingStatus === 'suspended'
+        ? 'Suspended'
+        : payload.billingStatus === 'past_due'
+          ? 'Marked Past Due'
+          : 'Reactivated';
+    showToast(`${label} ${restaurant.name}`);
+  };
 
   const activeRestaurant = useMemo(() => {
     if (!data) return null;
@@ -352,6 +515,60 @@ export function PlatformApp({
       ) || null
     );
   }, [data, activeRestaurant, trackedOrderIdByRestaurant]);
+
+  const activeDeliveryEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'channel_delivery',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activeTakeawayEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'channel_takeaway',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activeDineInEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'channel_qr_dinein',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activeMenuDynamicEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'menu_dynamic',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activeOrderLiveTrackingEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'order_live_tracking',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activePaymentsSplitEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'payments_split',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
 
   if (loadError) {
     return (
@@ -599,6 +816,31 @@ export function PlatformApp({
     }, 'Failed to update order status.');
   };
 
+  const handleUpdateOrderTracking = async (
+    orderId: string,
+    patch: OrderTrackingPatch
+  ) => {
+    if (!activeRestaurant) return;
+    try {
+      const next = await dataService.updateOrderTrackingAsync(
+        data,
+        activeRestaurant.id,
+        orderId,
+        patch
+      );
+      setData(next);
+      showToast(
+        patch.status === 'out_for_delivery'
+          ? `Rider dispatched for ${orderId}.`
+          : `Live GPS updated for ${orderId}.`
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to update rider tracking.';
+      showToast(message);
+    }
+  };
+
   const handleUpdateOrderPaymentStatus = (
     orderId: string,
     paymentStatus: PaymentStatus
@@ -618,6 +860,33 @@ export function PlatformApp({
           : `Payment status updated for ${orderId}.`
       );
     }, 'Failed to update payment status.');
+  };
+
+  const handlePayOrderSplit = async (
+    order: Order,
+    splitId: string,
+    paymentMethod: 'upi_qr' | 'card' | 'cash' | 'cod'
+  ) => {
+    if (!activeRestaurant) return;
+    try {
+      const result = await dataService.payOrderSplitAsync(data, {
+        order,
+        splitId,
+        paymentMethod,
+        actor: 'staff',
+        authToken: session?.access_token,
+      });
+      setData(result.data);
+      showToast(
+        result.orderSettled
+          ? `All shares settled! Order ${order.id} marked Paid.`
+          : `Share marked paid for ${order.id}.`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to mark split share paid.'
+      );
+    }
   };
 
   const handleMarkEBillSent = (orderId: string, customerPhone?: string) => {
@@ -820,6 +1089,9 @@ export function PlatformApp({
     customerName: string;
     customerPhone: string;
     deliveryAddress?: string;
+    deliveryLandmark?: string;
+    deliveryPincode?: string;
+    deliveryInstructions?: string;
     orderType: OrderType;
     tableNumber?: string;
     tableToken?: string;
@@ -828,6 +1100,8 @@ export function PlatformApp({
     upiRef?: string;
     couponCode?: string;
     loyaltyRedeemed?: number;
+    isScheduled?: boolean;
+    scheduledFor?: string;
   }): Promise<Order> => {
     if (!activeRestaurant) {
       throw new Error('No active restaurant selected');
@@ -868,8 +1142,15 @@ export function PlatformApp({
           activePortal={activePortal}
           onChangePortal={(portal) => setActivePortal(portal)}
           restaurants={data.restaurants}
-          selectedRestaurantId={activeRestaurant?.id || ''}
+          selectedRestaurantId={
+            impersonationSession ? impersonationSession.tenantId : activeRestaurant?.id || ''
+          }
+          impersonationLocked={Boolean(impersonationSession)}
           onSelectRestaurant={(id) => {
+            if (impersonationSession && id !== impersonationSession.tenantId) {
+              showToast('Exit impersonation mode before switching restaurants.');
+              return;
+            }
             setSelectedRestaurantId(id);
             const target = data.restaurants.find((r) => r.id === id);
             if (target && activePortal !== 'admin') {
@@ -909,6 +1190,42 @@ export function PlatformApp({
                   }}
                   onResetDemoData={handleResetDemoData}
                   onUploadAsset={isCloud ? handleUploadAsset : undefined}
+                  onUpdateTenantFeatures={async (restaurantId, patch) => {
+                    const result = await dataService.updateTenantFeaturesAsync(
+                      data,
+                      restaurantId,
+                      patch
+                    );
+                    setData(result.data);
+                    if (result.autoEnabledParents.length > 0) {
+                      showToast(
+                        `Enabled with required parent(s): ${result.autoEnabledParents.join(', ')}`
+                      );
+                    } else if (result.softDisabledChildren.length > 0) {
+                      showToast(
+                        `Soft-disabled ${result.softDisabledChildren.length} dependent sub-feature(s)`
+                      );
+                    } else {
+                      showToast(
+                        patch.planTier
+                          ? `Updated plan tier to ${patch.planTier.toUpperCase()}`
+                          : 'Saved feature flag override'
+                      );
+                    }
+                    return {
+                      autoEnabledParents: result.autoEnabledParents,
+                      softDisabledChildren: result.softDisabledChildren,
+                    };
+                  }}
+                  auditLogs={
+                    isCloud
+                      ? remoteAuditLogs ?? data.superadminAuditLogs ?? []
+                      : data.superadminAuditLogs ?? remoteAuditLogs ?? []
+                  }
+                  auditLogsLoading={auditLogsLoading}
+                  onRefreshAuditLogs={() => void handleRefreshAuditLogs()}
+                  onStartImpersonation={handleStartImpersonation}
+                  onUpdateBillingStatus={handleUpdateBillingStatus}
                 />
               ) : (
                 <AuthModal
@@ -953,6 +1270,12 @@ export function PlatformApp({
                   tables={scopedTables}
                   initialTab={ownerInitialTab}
                   cloudMode={isCloud}
+                  deliveryEnabled={activeDeliveryEnabled}
+                  takeawayEnabled={activeTakeawayEnabled}
+                  dineInEnabled={activeDineInEnabled}
+                  menuDynamicEnabled={activeMenuDynamicEnabled}
+                  orderLiveTrackingEnabled={activeOrderLiveTrackingEnabled}
+                  paymentsSplitEnabled={activePaymentsSplitEnabled}
                   soundEnabled={soundEnabled}
                   onToggleSound={() => setSoundEnabled((prev) => !prev)}
                   onUploadAsset={isCloud ? handleUploadAsset : undefined}
@@ -967,7 +1290,9 @@ export function PlatformApp({
                   onDeleteMenuItem={handleDeleteMenuItem}
                   onBulkImportMenu={handleBulkImportMenu}
                   onUpdateOrderStatus={handleUpdateOrderStatus}
+                  onUpdateOrderTracking={handleUpdateOrderTracking}
                   onUpdateOrderPaymentStatus={handleUpdateOrderPaymentStatus}
+                  onPayOrderSplit={handlePayOrderSplit}
                   onCreateCoupon={handleCreateCoupon}
                   onUpdateCoupon={handleUpdateCoupon}
                   onDeleteCoupon={handleDeleteCoupon}
@@ -978,6 +1303,9 @@ export function PlatformApp({
                   onToggleTableActive={handleToggleTableActive}
                   onDeleteTable={handleDeleteTable}
                   onOpenStorefront={() => setActivePortal('storefront')}
+                  impersonationSession={impersonationSession}
+                  exitingImpersonation={exitingImpersonation}
+                  onExitImpersonation={() => void handleExitImpersonation()}
                 />
               ) : (
                 <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-3">
@@ -1000,6 +1328,12 @@ export function PlatformApp({
                 coupons={scopedCoupons}
                 tables={scopedTables}
                 cloudMode={isCloud}
+                deliveryEnabled={activeDeliveryEnabled}
+                takeawayEnabled={activeTakeawayEnabled}
+                dineInEnabled={activeDineInEnabled}
+                menuDynamicEnabled={activeMenuDynamicEnabled}
+                orderLiveTrackingEnabled={activeOrderLiveTrackingEnabled}
+                paymentsSplitEnabled={activePaymentsSplitEnabled}
                 initialTableToken={
                   initialSlug && activeRestaurant.slug === initialSlug
                     ? initialTableToken
@@ -1030,6 +1364,9 @@ export function PlatformApp({
                         setActivePortal('owner');
                       }
                 }
+                impersonationSession={impersonationSession}
+                exitingImpersonation={exitingImpersonation}
+                onExitImpersonation={() => void handleExitImpersonation()}
               />
             )}
 

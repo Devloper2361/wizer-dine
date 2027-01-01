@@ -16,9 +16,14 @@ import {
   X,
   ArrowUpRight,
   ReceiptIndianRupee,
+  Ban,
+  Clock,
+  Mail,
 } from 'lucide-react';
 import { hexToRgba } from '@/src/lib/billing';
+import type { OrderTrackingPatch } from '@/src/lib/orderTracking';
 import { RestaurantMonogram } from '@/src/components/shared/FoodIndicators';
+import ImpersonationBanner from '@/src/components/shared/ImpersonationBanner';
 import { MenuManager } from '@/src/components/owner/MenuManager';
 import { StoreSettings } from '@/src/components/owner/StoreSettings';
 import { LiveOrders } from '@/src/components/owner/LiveOrders';
@@ -37,6 +42,7 @@ import type {
   Coupon,
   CouponDiscountType,
   CustomerFeedback,
+  ImpersonationSession,
   MenuItem,
   Order,
   OrderStatus,
@@ -75,6 +81,7 @@ interface OwnerPanelProps {
   onDeleteMenuItem: (menuItemId: string) => void;
   onBulkImportMenu: (items: BulkMenuImportItem[]) => Promise<void> | void;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  onUpdateOrderTracking?: (orderId: string, patch: OrderTrackingPatch) => Promise<void> | void;
   onUpdateOrderPaymentStatus: (orderId: string, paymentStatus: PaymentStatus) => void;
   onCreateCoupon?: (input: {
     code: string;
@@ -95,6 +102,20 @@ interface OwnerPanelProps {
   onToggleTableActive?: (tableId: string, isActive: boolean) => Promise<void> | void;
   onDeleteTable?: (tableId: string) => Promise<void> | void;
   onOpenStorefront: () => void;
+  impersonationSession?: ImpersonationSession | null;
+  exitingImpersonation?: boolean;
+  onExitImpersonation?: () => void;
+  deliveryEnabled?: boolean;
+  takeawayEnabled?: boolean;
+  dineInEnabled?: boolean;
+  menuDynamicEnabled?: boolean;
+  orderLiveTrackingEnabled?: boolean;
+  paymentsSplitEnabled?: boolean;
+  onPayOrderSplit?: (
+    order: Order,
+    splitId: string,
+    paymentMethod: 'upi_qr' | 'card' | 'cash' | 'cod'
+  ) => Promise<void> | void;
 }
 
 export function OwnerPanel({
@@ -107,6 +128,13 @@ export function OwnerPanel({
   tables = [],
   initialTab = 'menu',
   cloudMode = false,
+  deliveryEnabled = true,
+  takeawayEnabled = true,
+  dineInEnabled = true,
+  menuDynamicEnabled = true,
+  orderLiveTrackingEnabled = true,
+  paymentsSplitEnabled = true,
+  onPayOrderSplit,
   soundEnabled = true,
   onToggleSound,
   onUploadAsset,
@@ -119,6 +147,7 @@ export function OwnerPanel({
   onDeleteMenuItem,
   onBulkImportMenu,
   onUpdateOrderStatus,
+  onUpdateOrderTracking,
   onUpdateOrderPaymentStatus,
   onCreateCoupon,
   onUpdateCoupon,
@@ -130,6 +159,9 @@ export function OwnerPanel({
   onToggleTableActive,
   onDeleteTable,
   onOpenStorefront,
+  impersonationSession = null,
+  exitingImpersonation = false,
+  onExitImpersonation,
 }: OwnerPanelProps) {
   const [activeTab, setActiveTab] = useState<OwnerTab>(initialTab);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -137,6 +169,12 @@ export function OwnerPanel({
   const pendingOrdersCount = orders.filter((o) => o.status === 'pending').length;
   const availability = getStoreAvailability(restaurant);
   const accent = restaurant.primaryColor || '#C2410C';
+  const billingStatus = restaurant.billingStatus ?? 'active';
+  const isBillingSuspended = billingStatus === 'suspended';
+  const isBillingPastDue = billingStatus === 'past_due';
+  const isImpersonatingThisTenant = Boolean(
+    impersonationSession && impersonationSession.tenantId === restaurant.id
+  );
 
   const tabs: {
     id: OwnerTab;
@@ -419,7 +457,16 @@ export function OwnerPanel({
       </AnimatePresence>
 
       {/* Main Elevated Workspace Canvas */}
-      <main className="flex-1 min-w-0">
+      <main className="flex-1 min-w-0 flex flex-col">
+        {isImpersonatingThisTenant && impersonationSession && onExitImpersonation ? (
+          <ImpersonationBanner
+            session={impersonationSession}
+            onExit={onExitImpersonation}
+            exiting={exitingImpersonation}
+            isSuspendedOverride={isBillingSuspended}
+          />
+        ) : null}
+
         {/* Contextual Workspace Header */}
         <div className="bg-white border-b border-zinc-200/80 px-5 sm:px-8 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
@@ -442,8 +489,46 @@ export function OwnerPanel({
         </div>
 
         <div className="p-4 sm:p-6 lg:p-8 max-w-[1320px] space-y-6">
-          {/* Suspension Warning if suspended by Super Admin */}
-          {!restaurant.isActive && (
+          {/* Grace Period Banner for past_due */}
+          {isBillingPastDue && (
+            <div
+              data-testid="billing-past-due-banner"
+              className="px-4 py-3.5 rounded-2xl border border-amber-300 bg-amber-50 flex items-start gap-3"
+            >
+              <Clock className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
+              <div className="text-xs text-amber-950 leading-relaxed">
+                <span className="font-bold">Payment Past Due — Grace Period.</span>{' '}
+                Your POS and online storefront are still live, but please settle your
+                pending invoice soon to avoid temporary service pause.
+                {restaurant.suspendedReason ? (
+                  <span className="block mt-1 text-amber-900/90">
+                    Note: {restaurant.suspendedReason}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {/* Billing Suspended Override Notice for Super Admin Impersonation */}
+          {isBillingSuspended && isImpersonatingThisTenant && (
+            <div className="px-4 py-3.5 rounded-2xl border border-rose-300 bg-rose-50 flex items-start gap-3">
+              <Ban className="w-4 h-4 text-rose-700 mt-0.5 shrink-0" />
+              <div className="text-xs text-rose-950 leading-relaxed">
+                <span className="font-bold">
+                  Super Admin Override — Account Currently Suspended.
+                </span>{' '}
+                Owners see a lockout screen and public ordering is paused.
+                {restaurant.suspendedReason ? (
+                  <span className="block mt-1 font-medium">
+                    Suspension reason: {restaurant.suspendedReason}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {/* Suspension Warning if isActive=false */}
+          {!restaurant.isActive && !isBillingSuspended && (
             <div className="px-4 py-3.5 rounded-2xl border border-rose-200/80 bg-rose-50/90 flex items-start gap-3">
               <AlertTriangle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
               <div className="text-xs text-rose-900 leading-relaxed">
@@ -456,7 +541,52 @@ export function OwnerPanel({
             </div>
           )}
 
-          {/* Tab Panel Content */}
+          {/* Owner Lockout Screen when Billing is Suspended (unless Super Admin is impersonating) */}
+          {isBillingSuspended && !isImpersonatingThisTenant ? (
+            <section
+              data-testid="owner-suspended-lockout"
+              className="rounded-3xl border border-rose-200 bg-white shadow-sm p-8 sm:p-12 text-center max-w-2xl mx-auto"
+            >
+              <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+                <Ban className="w-7 h-7" />
+              </div>
+              <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
+                Account Suspended — Action Required
+              </h2>
+              <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
+                Online ordering and Owner Panel operations for{' '}
+                <strong className="text-slate-900">{restaurant.name}</strong> are
+                temporarily paused. All of your menus, orders, customers, and settings
+                are safely preserved.
+              </p>
+              {restaurant.suspendedReason ? (
+                <div className="mt-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-left text-xs text-rose-900">
+                  <div className="font-bold uppercase tracking-wide text-[10px] text-rose-700 mb-1">
+                    Reason
+                  </div>
+                  <p>{restaurant.suspendedReason}</p>
+                </div>
+              ) : null}
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+                <a
+                  href="mailto:billing@thalidesk.in?subject=Account%20Reactivation%20Request"
+                  className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+                >
+                  <Mail className="w-4 h-4" />
+                  Contact Support to Reactivate
+                </a>
+                <button
+                  type="button"
+                  onClick={onOpenStorefront}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  Preview Storefront Notice
+                </button>
+              </div>
+            </section>
+          ) : (
+          /* Tab Panel Content */
           <div role="tabpanel">
             {activeTab === 'pos' && onCreateDirectOrder && (
               <CounterPosTab
@@ -464,6 +594,10 @@ export function OwnerPanel({
                 restaurant={restaurant}
                 categories={categories}
                 menuItems={menuItems}
+                deliveryEnabled={deliveryEnabled}
+                takeawayEnabled={takeawayEnabled}
+                dineInEnabled={dineInEnabled}
+                paymentsSplitEnabled={paymentsSplitEnabled}
                 onCreateDirectOrder={onCreateDirectOrder}
                 onMarkEBillSent={onMarkEBillSent}
               />
@@ -475,6 +609,7 @@ export function OwnerPanel({
                 categories={categories}
                 menuItems={menuItems}
                 cloudMode={cloudMode}
+                menuDynamicEnabled={menuDynamicEnabled}
                 onUploadAsset={onUploadAsset}
                 onCreateCategory={onCreateCategory}
                 onUpdateCategory={onUpdateCategory}
@@ -491,6 +626,9 @@ export function OwnerPanel({
                 key={restaurant.id}
                 restaurant={restaurant}
                 cloudMode={cloudMode}
+                deliveryEnabled={deliveryEnabled}
+                takeawayEnabled={takeawayEnabled}
+                paymentsSplitEnabled={paymentsSplitEnabled}
                 onUploadAsset={onUploadAsset}
                 onUpdateRestaurant={onUpdateRestaurant}
               />
@@ -503,8 +641,12 @@ export function OwnerPanel({
                 cloudMode={cloudMode}
                 soundEnabled={soundEnabled}
                 onToggleSound={onToggleSound}
+                orderLiveTrackingEnabled={orderLiveTrackingEnabled}
+                paymentsSplitEnabled={paymentsSplitEnabled}
                 onUpdateOrderStatus={onUpdateOrderStatus}
+                onUpdateOrderTracking={onUpdateOrderTracking}
                 onUpdateOrderPaymentStatus={onUpdateOrderPaymentStatus}
+                onPayOrderSplit={onPayOrderSplit}
                 onMarkEBillSent={onMarkEBillSent}
               />
             )}
@@ -535,6 +677,7 @@ export function OwnerPanel({
                 key={restaurant.id}
                 restaurant={restaurant}
                 tables={tables}
+                dineInEnabled={dineInEnabled}
                 onCreateTable={onCreateTable}
                 onRegenerateTableToken={onRegenerateTableToken}
                 onToggleTableActive={onToggleTableActive}
@@ -551,6 +694,7 @@ export function OwnerPanel({
               />
             )}
           </div>
+          )}
         </div>
       </main>
     </div>

@@ -14,10 +14,15 @@ import {
   Smartphone,
   Star,
   AlertCircle,
+  Bike,
+  CreditCard,
+  SplitSquareHorizontal,
+  X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   DEFAULT_RECEIPT_FOOTER_NOTE,
+  ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   buildUpiPaymentUri,
   computeGstSplit,
@@ -31,7 +36,17 @@ import {
   isValidUpiId,
   roundCurrency,
 } from '@/src/lib/billing';
+import { formatScheduledSlotLabel } from '@/src/lib/pickupSlots';
 import { formatCustomizationSummary, isSafeExternalUrl } from '@/src/lib/growth';
+import type { PublicTrackingPayload } from '@/src/lib/orderTracking';
+import {
+  SPLIT_PAYMENT_METHOD_LABELS,
+  computeEqualSplits,
+  computeItemizedSplits,
+  normalizeMaxBillSplits,
+} from '@/src/lib/paymentSplits';
+import type { OrderSplitSummary, PublicOrderSplit } from '@/src/types';
+import LiveRiderMap from '@/src/components/LiveRiderMap';
 import { dataService, type PublicInvoicePayload } from '@/src/services/dataService';
 import { FoodTypeBadge, RestaurantMonogram } from '@/src/components/shared/FoodIndicators';
 
@@ -42,6 +57,20 @@ interface PublicEBillViewProps {
 export function PublicEBillView({ orderId }: PublicEBillViewProps) {
   const [invoice, setInvoice] = useState<PublicInvoicePayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [tracking, setTracking] = useState<PublicTrackingPayload | null>(null);
+  const [trackingDisabled, setTrackingDisabled] = useState(false);
+  const [splitSummary, setSplitSummary] = useState<OrderSplitSummary | null>(null);
+  const [splitsDisabled, setSplitsDisabled] = useState(false);
+  const [splitTab, setSplitTab] = useState<'equal' | 'by_item'>('equal');
+  const [equalCount, setEqualCount] = useState(2);
+  const [itemGuestCount, setItemGuestCount] = useState(2);
+  const [itemAssignments, setItemAssignments] = useState<Record<number, number>>({});
+  const [splitBusy, setSplitBusy] = useState(false);
+  const [splitError, setSplitError] = useState('');
+  const [payingShare, setPayingShare] = useState<PublicOrderSplit | null>(null);
+  const [payShareMethod, setPayShareMethod] = useState<'upi_qr' | 'card'>('upi_qr');
+  const [payShareRef, setPayShareRef] = useState('');
+  const [payShareBusy, setPayShareBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -61,6 +90,82 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
       active = false;
     };
   }, [orderId]);
+
+  const invoiceOrderId = invoice?.order.id ?? '';
+  const invoiceBillToken = invoice?.order.publicBillToken ?? '';
+  const invoiceStatus = invoice?.order.status ?? '';
+
+  useEffect(() => {
+    if (!invoiceOrderId || !invoiceBillToken) return;
+    if (invoiceStatus === 'delivered' || invoiceStatus === 'cancelled') {
+      // One-shot fetch for completed orders to preserve historical status if enabled
+      let cancelled = false;
+      const t = window.setTimeout(() => {
+        void dataService.fetchOrderTracking(invoiceOrderId, invoiceBillToken).then((res) => {
+          if (cancelled) return;
+          if (res.ok) {
+            setTrackingDisabled(false);
+            setTracking(res.tracking);
+          } else if (res.code === 'FEATURE_DISABLED') {
+            setTrackingDisabled(true);
+            setTracking(null);
+          }
+        });
+      }, 0);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(t);
+      };
+    }
+
+    let cancelled = false;
+    const loadTracking = async () => {
+      const res = await dataService.fetchOrderTracking(invoiceOrderId, invoiceBillToken);
+      if (cancelled) return;
+      if (res.ok) {
+        setTrackingDisabled(false);
+        setTracking(res.tracking);
+      } else if (res.code === 'FEATURE_DISABLED') {
+        setTrackingDisabled(true);
+        setTracking(null);
+      }
+    };
+
+    const initialTimer = window.setTimeout(() => {
+      void loadTracking();
+    }, 0);
+    const interval = window.setInterval(() => {
+      void loadTracking();
+    }, 5_000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [invoiceOrderId, invoiceBillToken, invoiceStatus]);
+
+  useEffect(() => {
+    if (!invoiceOrderId || !invoiceBillToken) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void dataService
+        .fetchOrderSplits(invoiceOrderId, invoiceBillToken)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.ok) {
+            setSplitsDisabled(false);
+            setSplitSummary(res.summary);
+          } else if (res.code === 'FEATURE_DISABLED') {
+            setSplitsDisabled(true);
+            setSplitSummary(null);
+          }
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [invoiceOrderId, invoiceBillToken]);
 
   useEffect(() => {
     const cleanup = () => {
@@ -180,6 +285,43 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
         </span>
       </div>
 
+      {/* Live Order Tracking Strip & Map (hidden on print) */}
+      {tracking && !trackingDisabled && (
+        <div
+          className="print-hide w-full max-w-lg mb-4 space-y-3"
+          data-testid="ebill-live-tracking"
+        >
+          <div className="rounded-2xl border border-stone-200/90 bg-white px-4 py-3 shadow-xs flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 font-semibold text-zinc-900">
+              <Bike className="w-4 h-4" style={{ color: accent }} />
+              {ORDER_STATUS_LABELS[tracking.status]}
+            </span>
+            <span className="font-mono text-[11px] font-semibold text-zinc-600 tabular-nums">
+              {tracking.status === 'delivered'
+                ? 'Delivered'
+                : tracking.etaMinutes !== null
+                  ? `ETA ~${tracking.etaMinutes} min`
+                  : formatOrderType(tracking.orderType)}
+            </span>
+          </div>
+          {tracking.orderType === 'delivery' && tracking.rider && (
+            <LiveRiderMap tracking={tracking} accentColor={accent} compact />
+          )}
+        </div>
+      )}
+
+      {trackingDisabled && (
+        <div
+          className="print-hide w-full max-w-lg mb-4 rounded-2xl border border-stone-200/80 bg-white px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-600 shadow-xs"
+          data-testid="ebill-tracking-disabled-banner"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>
+            Order confirmed ({ORDER_STATUS_LABELS[order.status]}). Live GPS map tracking is not enabled for this restaurant.
+          </span>
+        </div>
+      )}
+
       {/* Main Branded Digital Invoice Card */}
       <article
         className="ebill-print-target w-full max-w-lg bg-white border border-stone-200/90 rounded-3xl shadow-[0_14px_42px_rgba(24,24,27,0.08)] overflow-hidden"
@@ -288,6 +430,19 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
                 ? ` · Table ${order.tableNumber}`
                 : ''}
             </p>
+            {order.orderType === 'pickup' && order.isScheduled && order.scheduledFor && (
+              <p className="text-[11px] font-semibold text-indigo-700 mt-0.5">
+                PRE-ORDER · {formatScheduledSlotLabel(order.scheduledFor)}
+              </p>
+            )}
+            {order.orderType === 'pickup' && order.pickupCode && (
+              <p
+                data-testid="ebill-pickup-code"
+                className="font-mono text-[11px] font-bold text-sky-800 mt-0.5 tabular-nums"
+              >
+                Code: {order.pickupCode}
+              </p>
+            )}
           </div>
           <div className="text-right">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -468,6 +623,517 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
             )}
           </section>
         )}
+
+        {/* Split This Bill & Pay My Share (hidden on print) */}
+        {(() => {
+          const historicalSplits = invoice.order.paymentSplits ?? [];
+          const hasSavedSplits =
+            (splitSummary && splitSummary.splits.length > 0) ||
+            historicalSplits.length > 0;
+          const allowSplitUi =
+            !splitsDisabled &&
+            restaurant.allowBillSplit !== false &&
+            order.status !== 'cancelled';
+          const maxSplits = normalizeMaxBillSplits(restaurant.maxBillSplits, 8);
+          const effectiveShares = splitSummary?.splits ?? [];
+          const hasAnyPaidShare = effectiveShares.some((s) => s.status === 'paid');
+          const paidPercent =
+            splitSummary && splitSummary.grandTotal > 0
+              ? Math.min(
+                  100,
+                  Math.round((splitSummary.totalPaid / splitSummary.grandTotal) * 100)
+                )
+              : 0;
+
+          if (!allowSplitUi && !hasSavedSplits) return null;
+
+          const handleCreateEqualSplit = async () => {
+            setSplitError('');
+            setSplitBusy(true);
+            try {
+              const res = await fetch(
+                `/api/orders/${encodeURIComponent(order.id)}/splits`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    restaurantId: order.restaurantId,
+                    token: order.publicBillToken,
+                    splitMode: 'equal',
+                    splitCount: equalCount,
+                    actor: 'guest',
+                  }),
+                }
+              );
+              const body = (await res.json().catch(() => null)) as {
+                summary?: OrderSplitSummary;
+                error?: string;
+              } | null;
+              if (!res.ok || !body?.summary) {
+                setSplitError(body?.error || 'Could not split bill.');
+                return;
+              }
+              setSplitSummary(body.summary);
+            } catch {
+              setSplitError('Unable to reach split service.');
+            } finally {
+              setSplitBusy(false);
+            }
+          };
+
+          const handleCreateItemSplit = async () => {
+            setSplitError('');
+            const assignments: Array<{ label: string; itemIndices: number[] }> = [];
+            for (let g = 0; g < itemGuestCount; g += 1) {
+              const indices = order.items
+                .map((_, idx) => idx)
+                .filter((idx) => (itemAssignments[idx] ?? 0) === g);
+              if (indices.length > 0) {
+                assignments.push({ label: `Guest ${g + 1}`, itemIndices: indices });
+              }
+            }
+            if (assignments.length < 2) {
+              setSplitError('Assign items to at least 2 guests to split by items.');
+              return;
+            }
+            try {
+              computeItemizedSplits(order, assignments);
+            } catch (err) {
+              setSplitError(err instanceof Error ? err.message : 'Invalid assignment.');
+              return;
+            }
+            setSplitBusy(true);
+            try {
+              const res = await fetch(
+                `/api/orders/${encodeURIComponent(order.id)}/splits`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    restaurantId: order.restaurantId,
+                    token: order.publicBillToken,
+                    splitMode: 'by_item',
+                    guestAssignments: assignments,
+                    actor: 'guest',
+                  }),
+                }
+              );
+              const body = (await res.json().catch(() => null)) as {
+                summary?: OrderSplitSummary;
+                error?: string;
+              } | null;
+              if (!res.ok || !body?.summary) {
+                setSplitError(body?.error || 'Could not split bill by items.');
+                return;
+              }
+              setSplitSummary(body.summary);
+            } catch {
+              setSplitError('Unable to reach split service.');
+            } finally {
+              setSplitBusy(false);
+            }
+          };
+
+          const handleConfirmPayShare = async () => {
+            if (!payingShare) return;
+            setSplitError('');
+            setPayShareBusy(true);
+            try {
+              const res = await fetch(
+                `/api/orders/${encodeURIComponent(order.id)}/splits/${encodeURIComponent(payingShare.id)}/pay`,
+                {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    restaurantId: order.restaurantId,
+                    token: order.publicBillToken,
+                    paymentMethod: payShareMethod,
+                    transactionRef: payShareRef.trim(),
+                    actor: 'guest',
+                  }),
+                }
+              );
+              const body = (await res.json().catch(() => null)) as {
+                summary?: OrderSplitSummary;
+                orderSettled?: boolean;
+                error?: string;
+              } | null;
+              if (!res.ok || !body?.summary) {
+                setSplitError(body?.error || 'Unable to settle share.');
+                return;
+              }
+              setSplitSummary(body.summary);
+              setPayingShare(null);
+              setPayShareRef('');
+              if (body.orderSettled) {
+                setInvoice((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        order: { ...prev.order, paymentStatus: 'paid' },
+                      }
+                    : prev
+                );
+              }
+            } catch {
+              setSplitError('Network error while settling share.');
+            } finally {
+              setPayShareBusy(false);
+            }
+          };
+
+          let equalPreview: Array<{ label: string; amount: number }> = [];
+          try {
+            if (order.grandTotal > 0 && equalCount >= 2) {
+              equalPreview = computeEqualSplits(order.grandTotal, equalCount);
+            }
+          } catch {
+            equalPreview = [];
+          }
+
+          return (
+            <section
+              data-testid="ebill-split-section"
+              className="print-hide px-6 py-5 border-b border-stone-200/80 space-y-4 bg-stone-50/50"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                    <SplitSquareHorizontal className="w-4 h-4" style={{ color: accent }} />
+                    {effectiveShares.length > 0 ? 'Bill Split Progress' : 'Split This Bill'}
+                  </h2>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    {splitsDisabled
+                      ? 'Showing saved split record (bill splitting is currently disabled).'
+                      : 'Split equally or by items — exact to the last paisa.'}
+                  </p>
+                </div>
+                {splitSummary && splitSummary.totalCount > 0 && (
+                  <span className="text-[11px] font-mono font-bold text-zinc-800 tabular-nums">
+                    {splitSummary.paidCount}/{splitSummary.totalCount} Paid
+                  </span>
+                )}
+              </div>
+
+              {splitSummary && splitSummary.totalCount > 0 && (
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <div className="h-2 rounded-full bg-stone-200 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                        style={{ width: `${paidPercent}%` }}
+                      />
+                    </div>
+                    <div className="flex justify-between text-[11px] font-mono text-zinc-600 tabular-nums">
+                      <span>{formatINR(splitSummary.totalPaid)} of {formatINR(splitSummary.grandTotal)} paid</span>
+                      <span className="font-semibold text-zinc-900">
+                        {splitSummary.remainingAmount === 0
+                          ? 'Fully settled'
+                          : `${formatINR(splitSummary.remainingAmount)} left`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {splitSummary.splits.map((share) => (
+                      <div
+                        key={share.id}
+                        data-testid={`ebill-share-${share.id}`}
+                        className="rounded-xl border border-stone-200/90 bg-white px-3.5 py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-zinc-900 truncate">
+                              {share.label}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                share.status === 'paid'
+                                  ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                                  : 'bg-amber-50 border border-amber-200 text-amber-800'
+                              }`}
+                            >
+                              {share.status}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-zinc-500 mt-0.5">
+                            {SPLIT_PAYMENT_METHOD_LABELS[share.paymentMethod]}
+                            {share.assignedItems.length > 0
+                              ? ` · ${share.assignedItems.map((i) => `${i.quantity}× ${i.name}`).join(', ')}`
+                              : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-mono font-bold text-zinc-900 tabular-nums">
+                            {formatINR(share.amount)}
+                          </span>
+                          {allowSplitUi && share.status !== 'paid' && (
+                            <button
+                              type="button"
+                              data-testid={`pay-share-btn-${share.id}`}
+                              onClick={() => {
+                                setPayingShare(share);
+                                setPayShareMethod('upi_qr');
+                                setPayShareRef('');
+                              }}
+                              className="h-7 px-2.5 rounded-lg text-[11px] font-bold text-white transition-opacity hover:opacity-90"
+                              style={{ backgroundColor: accent }}
+                            >
+                              Pay My Share
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Read-only historical splits when payments_split is OFF */}
+              {splitsDisabled && !splitSummary && historicalSplits.length > 0 && (
+                <div className="space-y-2">
+                  {historicalSplits.map((share) => (
+                    <div
+                      key={share.id}
+                      className="rounded-xl border border-stone-200 bg-white px-3.5 py-2 flex items-center justify-between text-xs"
+                    >
+                      <span className="font-semibold text-zinc-800">
+                        {share.label} ({SPLIT_PAYMENT_METHOD_LABELS[share.paymentMethod]})
+                      </span>
+                      <span className="font-mono font-bold text-zinc-900 tabular-nums">
+                        {formatINR(share.amount)} · {share.status.toUpperCase()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Inline Pay My Share Drawer */}
+              {allowSplitUi && payingShare && (
+                <div
+                  data-testid="pay-my-share-modal"
+                  className="rounded-2xl border border-zinc-900/15 bg-white p-4 shadow-md space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-bold text-zinc-900">
+                        Pay {payingShare.label}&apos;s Share
+                      </p>
+                      <p className="text-sm font-mono font-extrabold text-zinc-900 tabular-nums">
+                        {formatINR(payingShare.amount)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPayingShare(null)}
+                      aria-label="Close share payment"
+                      className="w-7 h-7 rounded-full border border-stone-200 inline-flex items-center justify-center text-zinc-500 hover:text-zinc-900"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPayShareMethod('upi_qr')}
+                      className={`h-8 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                        payShareMethod === 'upi_qr'
+                          ? 'border-zinc-900 bg-zinc-900 text-white'
+                          : 'border-stone-200 bg-white text-zinc-700'
+                      }`}
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      UPI QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayShareMethod('card')}
+                      className={`h-8 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                        payShareMethod === 'card'
+                          ? 'border-zinc-900 bg-zinc-900 text-white'
+                          : 'border-stone-200 bg-white text-zinc-700'
+                      }`}
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      Card (Demo)
+                    </button>
+                  </div>
+
+                  {payShareMethod === 'upi_qr' && isValidUpiId(restaurant.upiId) && (
+                    <div className="flex flex-col items-center gap-1.5 py-2">
+                      <div className="p-2 rounded-xl border border-stone-200 bg-white">
+                        <QRCodeSVG
+                          value={buildUpiPaymentUri({
+                            upiId: restaurant.upiId,
+                            restaurantName: restaurant.name,
+                            amount: payingShare.amount,
+                            orderId: `${order.id}-${payingShare.label.replace(/\s+/g, '')}`,
+                          })}
+                          size={112}
+                          level="M"
+                          includeMargin={false}
+                        />
+                      </div>
+                      <span className="text-[10px] font-mono text-zinc-500">
+                        {restaurant.upiId}
+                      </span>
+                    </div>
+                  )}
+
+                  <input
+                    type="text"
+                    value={payShareRef}
+                    onChange={(e) => setPayShareRef(e.target.value)}
+                    placeholder={
+                      payShareMethod === 'upi_qr'
+                        ? 'UPI UTR / Reference (optional)'
+                        : 'Card txn ref (optional)'
+                    }
+                    className="w-full h-8 px-2.5 rounded-lg border border-stone-200 text-xs font-mono text-zinc-900"
+                  />
+
+                  <button
+                    type="button"
+                    disabled={payShareBusy}
+                    data-testid="confirm-pay-share-btn"
+                    onClick={() => void handleConfirmPayShare()}
+                    className="w-full h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                  >
+                    {payShareBusy
+                      ? 'Confirming...'
+                      : `Confirm ${formatINR(payingShare.amount)} Paid`}
+                  </button>
+                </div>
+              )}
+
+              {/* Split Builder (hidden once any share is paid or feature disabled) */}
+              {allowSplitUi && !isPaid && !hasAnyPaidShare && (
+                <div className="rounded-xl border border-stone-200/90 bg-white p-3.5 space-y-3">
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-stone-100">
+                    <button
+                      type="button"
+                      onClick={() => setSplitTab('equal')}
+                      className={`h-7 rounded-md text-[11px] font-bold transition-colors ${
+                        splitTab === 'equal'
+                          ? 'bg-white text-zinc-900 shadow-xs'
+                          : 'text-zinc-500'
+                      }`}
+                    >
+                      Split Equally
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSplitTab('by_item')}
+                      className={`h-7 rounded-md text-[11px] font-bold transition-colors ${
+                        splitTab === 'by_item'
+                          ? 'bg-white text-zinc-900 shadow-xs'
+                          : 'text-zinc-500'
+                      }`}
+                    >
+                      Split by Items
+                    </button>
+                  </div>
+
+                  {splitTab === 'equal' ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-zinc-700">Guests</span>
+                        <select
+                          value={equalCount}
+                          onChange={(e) => setEqualCount(Number(e.target.value))}
+                          data-testid="split-equal-count"
+                          className="h-8 px-2 rounded-lg border border-stone-200 text-xs font-mono font-semibold text-zinc-900"
+                        >
+                          {Array.from({ length: Math.max(1, maxSplits - 1) }, (_, i) => i + 2).map(
+                            (count) => (
+                              <option key={count} value={count}>
+                                {count} ways
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </div>
+                      {equalPreview.length > 0 && (
+                        <p className="text-[11px] font-mono text-zinc-600 tabular-nums">
+                          {equalPreview.map((s) => formatINR(s.amount)).join(' · ')}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={splitBusy}
+                        data-testid="create-equal-split-btn"
+                        onClick={() => void handleCreateEqualSplit()}
+                        className="w-full h-9 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                      >
+                        {splitBusy ? 'Splitting...' : `Split Equally ${equalCount} Ways`}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-zinc-700">Guests</span>
+                        <select
+                          value={itemGuestCount}
+                          onChange={(e) => setItemGuestCount(Number(e.target.value))}
+                          className="h-8 px-2 rounded-lg border border-stone-200 text-xs font-mono text-zinc-900"
+                        >
+                          {Array.from({ length: Math.max(1, maxSplits - 1) }, (_, i) => i + 2).map(
+                            (count) => (
+                              <option key={count} value={count}>
+                                {count} guests
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </div>
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                        {order.items.map((item, idx) => (
+                          <div
+                            key={`${item.menuItemId}-${idx}`}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="truncate text-zinc-800">
+                              {item.qty}× {item.name}
+                            </span>
+                            <select
+                              value={itemAssignments[idx] ?? 0}
+                              onChange={(e) =>
+                                setItemAssignments((prev) => ({
+                                  ...prev,
+                                  [idx]: Number(e.target.value),
+                                }))
+                              }
+                              className="h-7 px-2 rounded border border-stone-200 text-[11px] font-medium text-zinc-800 shrink-0"
+                            >
+                              {Array.from({ length: itemGuestCount }, (_, g) => (
+                                <option key={g} value={g}>
+                                  Guest {g + 1}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={splitBusy}
+                        onClick={() => void handleCreateItemSplit()}
+                        className="w-full h-9 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                      >
+                        {splitBusy ? 'Computing...' : 'Apply Itemized Split'}
+                      </button>
+                    </div>
+                  )}
+
+                  {splitError && (
+                    <p className="text-[11px] font-semibold text-rose-600">{splitError}</p>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {/* Action Buttons (hidden on print) */}
         <div className="print-hide px-6 py-5 flex flex-col sm:flex-row gap-2.5">

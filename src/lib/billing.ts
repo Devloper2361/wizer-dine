@@ -10,6 +10,7 @@ import type {
   PaymentStatus,
   ReceiptPaperSize,
 } from '@/src/types';
+import { formatScheduledSlotLabel } from '@/src/lib/pickupSlots';
 
 export function roundCurrency(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -31,19 +32,27 @@ export function calculateBill(params: {
   subtotal: number;
   deliveryFee: number;
   packagingFee: number;
+  serviceChargePercent?: number;
   gstPercent: number;
   orderType: OrderType;
   discountAmount?: number;
   loyaltyRedeemed?: number;
   loyaltyPercent?: number;
+  freeDeliveryAbove?: number;
 }): BillBreakdown {
   const safeSubtotal = Math.max(0, roundCurrency(params.subtotal));
+  const rawServiceChargePct =
+    params.orderType === 'dine_in'
+      ? Math.max(0, Math.min(15, roundCurrency(params.serviceChargePercent ?? 0)))
+      : 0;
   if (safeSubtotal === 0) {
     return {
       subtotal: 0,
       discountAmount: 0,
       packagingFee: 0,
       deliveryFee: 0,
+      serviceChargePercent: rawServiceChargePct,
+      serviceChargeAmount: 0,
       gstPercent: Math.max(0, roundCurrency(params.gstPercent)),
       gstAmount: 0,
       loyaltyRedeemed: 0,
@@ -57,13 +66,31 @@ export function calculateBill(params: {
     Math.max(0, roundCurrency(params.discountAmount ?? 0))
   );
   const discountedSubtotal = roundCurrency(Math.max(0, safeSubtotal - discountAmount));
-  const packagingFee = Math.max(0, roundCurrency(params.packagingFee));
+  // Dine-in orders NEVER incur packaging or delivery charges.
+  const packagingFee =
+    params.orderType === 'dine_in'
+      ? 0
+      : Math.max(0, roundCurrency(params.packagingFee));
+  const freeDeliveryThreshold = Math.max(0, roundCurrency(params.freeDeliveryAbove ?? 0));
+  const qualifiesForFreeDelivery =
+    params.orderType === 'delivery' &&
+    freeDeliveryThreshold > 0 &&
+    discountedSubtotal >= freeDeliveryThreshold;
   const deliveryFee =
     params.orderType === 'delivery'
-      ? Math.max(0, roundCurrency(params.deliveryFee))
+      ? qualifiesForFreeDelivery
+        ? 0
+        : Math.max(0, roundCurrency(params.deliveryFee))
+      : 0;
+  const serviceChargePercent = rawServiceChargePct;
+  const serviceChargeAmount =
+    serviceChargePercent > 0
+      ? roundCurrency((discountedSubtotal * serviceChargePercent) / 100)
       : 0;
   const gstPercent = Math.max(0, roundCurrency(params.gstPercent));
-  const taxableBase = roundCurrency(discountedSubtotal + packagingFee + deliveryFee);
+  const taxableBase = roundCurrency(
+    discountedSubtotal + packagingFee + deliveryFee + serviceChargeAmount
+  );
   const gstAmount = roundCurrency((taxableBase * gstPercent) / 100);
   const preLoyaltyTotal = roundCurrency(taxableBase + gstAmount);
   const loyaltyRedeemed = Math.min(
@@ -82,6 +109,8 @@ export function calculateBill(params: {
     discountAmount,
     packagingFee,
     deliveryFee,
+    serviceChargePercent,
+    serviceChargeAmount,
     gstPercent,
     gstAmount,
     loyaltyRedeemed,
@@ -178,6 +207,7 @@ export const ORDER_STATUS_SEQUENCE: Exclude<OrderStatus, 'cancelled'>[] = [
   'accepted',
   'preparing',
   'ready',
+  'out_for_delivery',
   'delivered',
 ];
 
@@ -186,6 +216,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   accepted: 'Accepted',
   preparing: 'Preparing',
   ready: 'Ready',
+  out_for_delivery: 'Out for Delivery',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
 };
@@ -197,6 +228,7 @@ export const ORDER_NEXT_ACTION: Partial<
   accepted: { next: 'preparing', label: 'Start Preparing' },
   preparing: { next: 'ready', label: 'Mark Ready' },
   ready: { next: 'delivered', label: 'Mark Delivered' },
+  out_for_delivery: { next: 'delivered', label: 'Mark Delivered' },
 };
 
 export function getNextOrderStatus(status: OrderStatus): OrderStatus | null {
@@ -236,11 +268,14 @@ export function formatOrderDate(isoString: string): string {
 export const DEFAULT_PAYMENT_MODES: PaymentModes = {
   upi_qr: true,
   pay_at_counter: true,
+  card: true,
+  cod: true,
 };
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   upi_qr: 'UPI QR (0% Fee)',
   counter_cash: 'Pay at Counter / Cash',
+  card: 'Card / Netbanking',
 };
 
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
@@ -270,7 +305,10 @@ export function buildUpiPaymentUri(params: {
 }
 
 export function getInitialPaymentStatus(method: PaymentMethod): PaymentStatus {
-  return method === 'upi_qr' ? 'pending_verification' : 'unpaid';
+  if (method === 'upi_qr' || method === 'card') {
+    return 'pending_verification';
+  }
+  return 'unpaid';
 }
 
 export function normalizePaymentModes(modes?: Partial<PaymentModes>): PaymentModes {
@@ -280,11 +318,24 @@ export function normalizePaymentModes(modes?: Partial<PaymentModes>): PaymentMod
   const upi_qr = typeof modes.upi_qr === 'boolean' ? modes.upi_qr : true;
   const pay_at_counter =
     typeof modes.pay_at_counter === 'boolean' ? modes.pay_at_counter : true;
-  // Guarantee at least one payment mode remains enabled
-  if (!upi_qr && !pay_at_counter) {
-    return { upi_qr: false, pay_at_counter: true };
+  const hasCard = typeof modes.card === 'boolean';
+  const hasCod = typeof modes.cod === 'boolean';
+
+  // Preserve exact backward-compatible shape for legacy records without card/cod
+  if (!hasCard && !hasCod) {
+    if (!upi_qr && !pay_at_counter) {
+      return { upi_qr: false, pay_at_counter: true };
+    }
+    return { upi_qr, pay_at_counter };
   }
-  return { upi_qr, pay_at_counter };
+
+  const card = hasCard ? Boolean(modes.card) : true;
+  const cod = hasCod ? Boolean(modes.cod) : pay_at_counter;
+  // Guarantee at least one payment mode remains enabled
+  if (!upi_qr && !pay_at_counter && !card && !cod) {
+    return { upi_qr: false, pay_at_counter: true, card: false, cod: true };
+  }
+  return { upi_qr, pay_at_counter, card, cod };
 }
 
 export function generateDraftOrderId(): string {
@@ -377,6 +428,9 @@ export function buildWhatsAppOrderSummaryMessage(params: {
   orderType: OrderType;
   tableNumber?: string;
   deliveryAddress?: string;
+  pickupCode?: string;
+  isScheduled?: boolean;
+  scheduledFor?: string;
   items: WhatsAppOrderItemSummary[];
   grandTotal: number;
   couponCode?: string;
@@ -385,10 +439,16 @@ export function buildWhatsAppOrderSummaryMessage(params: {
   paymentMethod: PaymentMethod;
   upiRef?: string;
 }): string {
+  const scheduledLabel =
+    params.orderType === 'pickup' && params.isScheduled && params.scheduledFor
+      ? formatScheduledSlotLabel(params.scheduledFor)
+      : '';
   const typeLabel =
     params.orderType === 'dine_in' && params.tableNumber
       ? `Dine-In (Table ${params.tableNumber})`
-      : formatOrderType(params.orderType);
+      : scheduledLabel
+        ? `PRE-ORDER • Pickup (${scheduledLabel})`
+        : formatOrderType(params.orderType);
 
   const lines: string[] = [
     `Hello ${params.restaurantName}!`,
@@ -397,6 +457,9 @@ export function buildWhatsAppOrderSummaryMessage(params: {
     `Order Type: ${typeLabel}`,
   ];
 
+  if (params.orderType === 'pickup' && params.pickupCode?.trim()) {
+    lines.push(`Pickup Code: ${params.pickupCode.trim()}`);
+  }
   if (params.orderType === 'delivery' && params.deliveryAddress) {
     lines.push(`Address: ${params.deliveryAddress}`);
   }
@@ -440,6 +503,9 @@ export function buildWhatsAppOrderUrl(params: {
   orderType: OrderType;
   tableNumber?: string;
   deliveryAddress?: string;
+  pickupCode?: string;
+  isScheduled?: boolean;
+  scheduledFor?: string;
   items: WhatsAppOrderItemSummary[];
   grandTotal: number;
   couponCode?: string;
@@ -562,6 +628,9 @@ export interface WhatsAppEBillParams {
   restaurantName: string;
   orderType: OrderType;
   tableNumber?: string;
+  pickupCode?: string;
+  isScheduled?: boolean;
+  scheduledFor?: string;
   customerName: string;
   items: OrderItem[];
   grandTotal: number;
@@ -578,11 +647,20 @@ export function buildWhatsAppEBillMessage(params: WhatsAppEBillParams): string {
   lines.push(`Invoice: *#${params.orderId}*`);
 
   const typeLabel = formatOrderType(params.orderType);
+  const scheduledLabel =
+    params.orderType === 'pickup' && params.isScheduled && params.scheduledFor
+      ? formatScheduledSlotLabel(params.scheduledFor)
+      : '';
   const tablePart =
     params.orderType === 'dine_in' && params.tableNumber
       ? ` • Table ${params.tableNumber}`
-      : '';
+      : scheduledLabel
+        ? ` • PRE-ORDER (${scheduledLabel})`
+        : '';
   lines.push(`Order: ${typeLabel}${tablePart}`);
+  if (params.orderType === 'pickup' && params.pickupCode?.trim()) {
+    lines.push(`Pickup Code: *${params.pickupCode.trim()}*`);
+  }
   if (params.customerName?.trim()) {
     lines.push(`Guest: ${params.customerName.trim()}`);
   }

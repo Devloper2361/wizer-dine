@@ -9,6 +9,11 @@ import {
   sanitizeText,
 } from '@/src/lib/security';
 import { checkDistributedRateLimit, getClientIpKey } from '@/src/lib/rateLimit';
+import { readServerSupabaseConfig } from '@/src/lib/supabase';
+import {
+  checkBillingAllowsPublicWrites,
+  getLocalBillingState,
+} from '@/src/lib/impersonation';
 
 // Sliding-window rate limiter: max 10 feedback submissions per IP/session per 10 minutes
 const FEEDBACK_RATE_LIMIT_MAX = 10;
@@ -17,26 +22,6 @@ const feedbackRateLimiter = createRateLimiter({
   maxRequests: FEEDBACK_RATE_LIMIT_MAX,
   windowMs: FEEDBACK_RATE_LIMIT_WINDOW_MS,
 });
-
-function readServerSupabaseConfig(): { url: string; anonKey: string } | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    ''
-  ).trim();
-  const anonKey = (
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    ''
-  ).trim();
-  if (!url || !anonKey || anonKey.length < 20) return null;
-  try {
-    new URL(url);
-    return { url, anonKey };
-  } catch {
-    return null;
-  }
-}
 
 export async function POST(req: NextRequest) {
   const limit = await checkDistributedRateLimit({
@@ -105,6 +90,11 @@ export async function POST(req: NextRequest) {
 
   const supabaseConfig = readServerSupabaseConfig();
   if (!supabaseConfig) {
+    const localBilling = getLocalBillingState(restaurantId);
+    const billingCheck = checkBillingAllowsPublicWrites(localBilling.billingStatus);
+    if (!billingCheck.allowed) {
+      return billingCheck.response;
+    }
     return NextResponse.json(
       { mode: 'local', sanitized },
       {
@@ -114,10 +104,24 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const supabase = createClient(supabaseConfig.url, supabaseConfig.anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: restRow } = await supabase
+    .from('restaurants')
+    .select('id, billing_status')
+    .eq('id', sanitized.restaurantId)
+    .maybeSingle();
+  if (restRow) {
+    const cloudBillingCheck = checkBillingAllowsPublicWrites(
+      (restRow as { billing_status?: string | null }).billing_status
+    );
+    if (!cloudBillingCheck.allowed) {
+      return cloudBillingCheck.response;
+    }
+  }
+
   if (clampedRating <= 3) {
-    const supabase = createClient(supabaseConfig.url, supabaseConfig.anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
     const id = `fb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     const createdAt = new Date().toISOString();
     const { error } = await supabase.from('customer_feedback').insert({

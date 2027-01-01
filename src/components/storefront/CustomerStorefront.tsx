@@ -18,6 +18,15 @@ import {
   ArrowRight,
   Sparkles,
   ShieldCheck,
+  PauseCircle,
+  ChevronDown,
+  ChevronUp,
+  Receipt,
+  Flame,
+  Leaf,
+  Package,
+  ShieldAlert,
+  Check,
 } from 'lucide-react';
 import { resolveActiveTableByToken } from '@/src/lib/security';
 import {
@@ -34,6 +43,14 @@ import {
   isCustomizableMenuItem,
 } from '@/src/lib/growth';
 import {
+  ALLERGENS,
+  ALLERGEN_LABELS,
+  SPICE_LEVEL_LABELS,
+  computeComboSavings,
+  filterMenuItemsSmart,
+  formatComboSummary,
+} from '@/src/lib/dynamicMenu';
+import {
   FoodTypeBadge,
   RestaurantMonogram,
   SafeFoodImage,
@@ -41,10 +58,14 @@ import {
 import { CheckoutDrawer } from '@/src/components/storefront/CheckoutDrawer';
 import { DishCustomizeModal } from '@/src/components/storefront/DishCustomizeModal';
 import { PwaInstallBanner } from '@/src/components/pwa/PwaInstallBanner';
+import ImpersonationBanner from '@/src/components/shared/ImpersonationBanner';
 import type {
+  Allergen,
   CartItem,
   Category,
   Coupon,
+  DietaryTag,
+  ImpersonationSession,
   MenuItem,
   MenuItemAddon,
   MenuItemVariant,
@@ -95,6 +116,9 @@ interface CustomerStorefrontProps {
     customerName: string;
     customerPhone: string;
     deliveryAddress?: string;
+    deliveryLandmark?: string;
+    deliveryPincode?: string;
+    deliveryInstructions?: string;
     orderType: OrderType;
     tableNumber?: string;
     tableToken?: string;
@@ -103,6 +127,8 @@ interface CustomerStorefrontProps {
     upiRef?: string;
     couponCode?: string;
     loyaltyRedeemed?: number;
+    isScheduled?: boolean;
+    scheduledFor?: string;
   }) => Order | Promise<Order>;
   onSubmitOrderRating?: (params: {
     orderId: string;
@@ -112,6 +138,45 @@ interface CustomerStorefrontProps {
     comment: string;
   }) => Promise<void> | void;
   onViewOrdersInOwnerPanel?: () => void;
+  impersonationSession?: ImpersonationSession | null;
+  exitingImpersonation?: boolean;
+  onExitImpersonation?: () => void;
+  deliveryEnabled?: boolean;
+  takeawayEnabled?: boolean;
+  dineInEnabled?: boolean;
+  menuDynamicEnabled?: boolean;
+  orderLiveTrackingEnabled?: boolean;
+  paymentsSplitEnabled?: boolean;
+}
+
+const TABLE_TAB_STORAGE_KEY = 'thalidesk_table_tab_v1';
+
+function readStoredTableTabMap(): Record<string, string[]> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(TABLE_TAB_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const clean: Record<string, string[]> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (Array.isArray(value)) {
+        clean[key] = value.filter((id): id is string => typeof id === 'string');
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredTableTabMap(map: Record<string, string[]>) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(TABLE_TAB_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
 }
 
 const BESTSELLER_ITEM_IDS = new Set<string>([
@@ -132,6 +197,12 @@ export function CustomerStorefront({
   coupons = [],
   tables = [],
   cloudMode = false,
+  deliveryEnabled = true,
+  takeawayEnabled = true,
+  dineInEnabled = true,
+  menuDynamicEnabled = true,
+  orderLiveTrackingEnabled = true,
+  paymentsSplitEnabled = true,
   initialTableToken,
   hasLegacyTableParam = false,
   hasTopSwitcher = true,
@@ -145,22 +216,43 @@ export function CustomerStorefront({
   onPlaceOrder,
   onSubmitOrderRating,
   onViewOrdersInOwnerPanel,
+  impersonationSession = null,
+  exitingImpersonation = false,
+  onExitImpersonation,
 }: CustomerStorefrontProps) {
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
   const [vegOnly, setVegOnly] = useState(false);
+  const [dietaryFilters, setDietaryFilters] = useState<DietaryTag[]>([]);
+  const [combosOnly, setCombosOnly] = useState(false);
+  const [excludedAllergens, setExcludedAllergens] = useState<Allergen[]>([]);
+  const [allergenPopoverOpen, setAllergenPopoverOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMode, setDrawerMode] = useState<'cart' | 'tracker'>('cart');
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
+  const [tableTabOpen, setTableTabOpen] = useState(false);
+  const [tableTabMap, setTableTabMap] = useState<Record<string, string[]>>({});
   const [cloudVerifyState, setCloudVerifyState] = useState<{
     token: string;
     status: 'loading' | 'valid' | 'invalid';
     table: VerifiedTableContext | null;
   } | null>(null);
 
-  // Validate table QR token in Demo Mode synchronously against scoped tables
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setTableTabMap(readStoredTableTabMap());
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Validate table QR token in Demo Mode synchronously against scoped tables (skip when dineInEnabled is OFF)
   const localVerifiedTable = useMemo<VerifiedTableContext | null>(() => {
-    if (cloudMode || !initialTableToken) return null;
+    if (!dineInEnabled || cloudMode || !initialTableToken) return null;
     const match = resolveActiveTableByToken({
       tables,
       restaurantId: restaurant.id,
@@ -172,11 +264,11 @@ export function CustomerStorefront({
       qrToken: match.qrToken,
       requireDineInPin: Boolean(restaurant.requireDineInPin),
     };
-  }, [cloudMode, initialTableToken, tables, restaurant.id, restaurant.requireDineInPin]);
+  }, [dineInEnabled, cloudMode, initialTableToken, tables, restaurant.id, restaurant.requireDineInPin]);
 
-  // Validate table QR token in Live Cloud mode via server endpoint (never lists all tokens)
+  // Validate table QR token in Live Cloud mode via server endpoint (never call when dineInEnabled is OFF)
   useEffect(() => {
-    if (!cloudMode || !initialTableToken) return;
+    if (!dineInEnabled || !cloudMode || !initialTableToken) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
@@ -218,27 +310,57 @@ export function CustomerStorefront({
     return () => {
       cancelled = true;
     };
-  }, [cloudMode, initialTableToken, restaurant.id, restaurant.requireDineInPin]);
+  }, [dineInEnabled, cloudMode, initialTableToken, restaurant.id, restaurant.requireDineInPin]);
 
-  const verifiedTable: VerifiedTableContext | null = cloudMode
-    ? cloudVerifyState &&
-      cloudVerifyState.token === initialTableToken &&
-      cloudVerifyState.status === 'valid'
-      ? cloudVerifyState.table
-      : null
-    : localVerifiedTable;
+  const verifiedTable: VerifiedTableContext | null = !dineInEnabled
+    ? null
+    : cloudMode
+      ? cloudVerifyState &&
+        cloudVerifyState.token === initialTableToken &&
+        cloudVerifyState.status === 'valid'
+        ? cloudVerifyState.table
+        : null
+      : localVerifiedTable;
 
   const verifyingTableQr = Boolean(
-    cloudMode &&
+    dineInEnabled &&
+      cloudMode &&
       initialTableToken &&
       (!cloudVerifyState ||
         cloudVerifyState.token !== initialTableToken ||
         cloudVerifyState.status === 'loading')
   );
 
+  const dineInPausedWithQr = Boolean(
+    !dineInEnabled && (initialTableToken || hasLegacyTableParam)
+  );
+
   const invalidTableQr = Boolean(
-    hasLegacyTableParam ||
-      (initialTableToken && !verifyingTableQr && !verifiedTable)
+    dineInEnabled &&
+      (hasLegacyTableParam ||
+        (initialTableToken && !verifyingTableQr && !verifiedTable))
+  );
+
+  const activeTableTabKey = verifiedTable
+    ? `${restaurant.id}:${verifiedTable.qrToken}`
+    : '';
+  const tableTabOrders = useMemo(() => {
+    if (!dineInEnabled || !verifiedTable || !activeTableTabKey) return [];
+    const ids = new Set(tableTabMap[activeTableTabKey] ?? []);
+    if (ids.size === 0) return [];
+    return orders.filter(
+      (o) =>
+        o.restaurantId === restaurant.id &&
+        o.orderType === 'dine_in' &&
+        ids.has(o.id)
+    );
+  }, [dineInEnabled, verifiedTable, activeTableTabKey, tableTabMap, orders, restaurant.id]);
+  const tableTabTotal = useMemo(
+    () =>
+      tableTabOrders
+        .filter((o) => o.status !== 'cancelled')
+        .reduce((sum, o) => sum + (Number(o.grandTotal) || 0), 0),
+    [tableTabOrders]
   );
 
   const accent = restaurant.primaryColor;
@@ -267,6 +389,17 @@ export function CustomerStorefront({
     [restaurant]
   );
   const orderingBlockedReason = availability.reason;
+  const canPreorderWhenClosed = Boolean(
+    orderingBlockedReason &&
+      restaurant.isActive &&
+      restaurant.billingStatus !== 'suspended' &&
+      takeawayEnabled &&
+      restaurant.allowScheduledPreorders !== false
+  );
+  const allChannelsUnavailable =
+    !deliveryEnabled && !takeawayEnabled && (!dineInEnabled || !verifiedTable);
+  const disableMenuOrdering =
+    allChannelsUnavailable || (Boolean(orderingBlockedReason) && !canPreorderWhenClosed);
 
   const sortedCategories = useMemo(
     () => [...categories].sort((a, b) => a.sortOrder - b.sortOrder),
@@ -282,7 +415,7 @@ export function CustomerStorefront({
   }, [cartItems]);
 
   const handleDishAddClick = (item: MenuItem) => {
-    if (isCustomizableMenuItem(item) && onAddCustomizedCartItem) {
+    if (menuDynamicEnabled && isCustomizableMenuItem(item) && onAddCustomizedCartItem) {
       setCustomizingItem(item);
       return;
     }
@@ -326,18 +459,62 @@ export function CustomerStorefront({
     return thumbs;
   }, [cartItems, menuItems]);
 
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return menuItems.filter((item) => {
-      if (vegOnly && !item.isVeg) return false;
-      if (activeCategoryId !== 'all' && item.categoryId !== activeCategoryId) return false;
-      if (!q) return true;
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q)
-      );
+  const toggleDietaryFilter = (tag: DietaryTag) => {
+    setDietaryFilters((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const toggleExcludedAllergen = (allergen: Allergen) => {
+    setExcludedAllergens((prev) =>
+      prev.includes(allergen)
+        ? prev.filter((a) => a !== allergen)
+        : [...prev, allergen]
+    );
+  };
+
+  const visibleMenuItems = useMemo(
+    () => (menuDynamicEnabled ? menuItems : menuItems.filter((m) => !m.isCombo)),
+    [menuItems, menuDynamicEnabled]
+  );
+
+  const comboCount = useMemo(
+    () => menuItems.filter((m) => m.isCombo).length,
+    [menuItems]
+  );
+
+  const outOfStockCartItems = useMemo(() => {
+    if (!menuDynamicEnabled) return [];
+    const byId = new Map(menuItems.map((m) => [m.id, m]));
+    return cartItems.filter((line) => {
+      const live = byId.get(line.menuItemId);
+      return live ? !live.inStock : false;
     });
-  }, [menuItems, vegOnly, activeCategoryId, searchQuery]);
+  }, [cartItems, menuItems, menuDynamicEnabled]);
+
+  const filteredItems = useMemo(
+    () =>
+      filterMenuItemsSmart({
+        items: menuItems,
+        searchQuery,
+        activeCategoryId,
+        vegOnly,
+        dietaryFilters,
+        combosOnly,
+        excludedAllergens,
+        menuDynamicEnabled,
+      }),
+    [
+      menuItems,
+      searchQuery,
+      activeCategoryId,
+      vegOnly,
+      dietaryFilters,
+      combosOnly,
+      excludedAllergens,
+      menuDynamicEnabled,
+    ]
+  );
 
   // Group filtered dishes by category for authentic Swiggy/Zomato browse rhythm
   const groupedSections = useMemo(() => {
@@ -365,9 +542,78 @@ export function CustomerStorefront({
   }, [sortedCategories, filteredItems, restaurant.id]);
 
   const hasBanner = isSafeImageUrl(restaurant.bannerUrl);
+  const isBillingSuspended = restaurant.billingStatus === 'suspended';
+  const isImpersonatingThisTenant = Boolean(
+    impersonationSession && impersonationSession.tenantId === restaurant.id
+  );
+
+  if (isBillingSuspended) {
+    return (
+      <div
+        data-testid="storefront-paused-screen"
+        className={`${hasTopSwitcher ? 'min-h-[calc(100vh-48px)]' : 'min-h-screen'} bg-[#F7F5F0] flex flex-col`}
+      >
+        {isImpersonatingThisTenant && impersonationSession && onExitImpersonation ? (
+          <ImpersonationBanner
+            session={impersonationSession}
+            onExit={onExitImpersonation}
+            exiting={exitingImpersonation}
+            isSuspendedOverride
+          />
+        ) : null}
+
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
+          <div className="w-full max-w-md rounded-3xl border border-stone-200 bg-white shadow-xl p-8 text-center">
+            <div className="mx-auto mb-4 flex justify-center">
+              <div className="rounded-2xl overflow-hidden border border-stone-200 p-1 bg-white shadow-sm">
+                <RestaurantMonogram
+                  name={restaurant.name}
+                  logoUrl={restaurant.logoUrl}
+                  primaryColor={accent}
+                  size="lg"
+                />
+              </div>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-stone-900">
+              {restaurant.name}
+            </h1>
+            <div className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs font-semibold text-amber-900">
+              <PauseCircle className="w-4 h-4 shrink-0" />
+              <span>Online Ordering Temporarily Paused</span>
+            </div>
+            <p className="mt-3 text-sm text-stone-600 leading-relaxed">
+              We are temporarily not accepting online orders right now. Please check
+              back shortly or contact the restaurant directly.
+            </p>
+            <div className="mt-6 pt-5 border-t border-stone-100 space-y-2 text-xs text-stone-500">
+              {restaurant.address ? (
+                <p className="inline-flex items-center justify-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span>{restaurant.address}</span>
+                </p>
+              ) : null}
+              {restaurant.phone ? (
+                <p className="flex items-center justify-center gap-1.5 font-medium text-stone-700">
+                  <Phone className="w-3.5 h-3.5 shrink-0" />
+                  <span>{restaurant.phone}</span>
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className={`${hasTopSwitcher ? 'min-h-[calc(100vh-48px)]' : 'min-h-screen'} bg-[#F7F5F0] pb-32`}>
+      {isImpersonatingThisTenant && impersonationSession && onExitImpersonation ? (
+        <ImpersonationBanner
+          session={impersonationSession}
+          onExit={onExitImpersonation}
+          exiting={exitingImpersonation}
+        />
+      ) : null}
       {/* Dark-Toned Patterned Desktop Backdrop + Restaurant Hero Banner */}
       <div className="relative sm:bg-[#14161A] sm:pb-6 sm:pt-6">
         <div
@@ -501,9 +747,9 @@ export function CustomerStorefront({
         />
       </div>
 
-      {/* Verified Dine-In Context / Invalid QR Warning Banner */}
+      {/* Verified Dine-In Context / Soft-Disabled Notice / Invalid QR Warning Banner */}
       {verifiedTable ? (
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 mt-3">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 mt-3 space-y-2">
           <div
             data-testid="verified-table-strip"
             className="px-4 py-2.5 rounded-xl border border-emerald-200/90 bg-emerald-50 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-emerald-950"
@@ -512,10 +758,125 @@ export function CustomerStorefront({
               <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600" />
               Table {verifiedTable.tableNumber} • QR Verified
             </span>
-            <span className="text-[11px] text-emerald-800 tabular-nums">
-              {verifiedTable.requireDineInPin
-                ? '4-digit Table PIN required at checkout · Delivery fee waived (₹0)'
-                : 'Dine-In locked to this table · Delivery fee waived (₹0)'}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-[11px] text-emerald-800 tabular-nums">
+                {verifiedTable.requireDineInPin
+                  ? '4-digit Table PIN required at checkout · ₹0 delivery & packaging'
+                  : 'Dine-In locked to this table · ₹0 delivery & packaging'}
+              </span>
+              {tableTabOrders.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="toggle-table-tab-button"
+                  onClick={() => setTableTabOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors"
+                >
+                  <Receipt className="w-3 h-3" />
+                  My Table Tab ({tableTabOrders.length}) · {formatINR(tableTabTotal)}
+                  {tableTabOpen ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {tableTabOpen && tableTabOrders.length > 0 && (
+            <div
+              data-testid="my-table-tab-drawer"
+              className="rounded-2xl border border-emerald-200/90 bg-white shadow-[0_4px_16px_rgba(0,0,0,0.05)] overflow-hidden"
+            >
+              <div className="px-4 py-3 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-emerald-950">
+                    My Table Tab — Table {verifiedTable.tableNumber}
+                  </h3>
+                  <p className="text-[11px] text-emerald-800">
+                    Orders placed from this device during your visit
+                  </p>
+                </div>
+                <span className="text-sm font-bold text-emerald-900 tabular-nums">
+                  {formatINR(tableTabTotal)}
+                </span>
+              </div>
+              <div className="divide-y divide-stone-100">
+                {tableTabOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-zinc-900">
+                          {order.id}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize ${
+                            order.status === 'cancelled'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : order.status === 'ready' || order.status === 'delivered'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {order.status}
+                        </span>
+                        <span className="text-[10px] font-medium text-stone-500 capitalize">
+                          {order.paymentStatus.replace('_', ' ')}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-stone-500 truncate">
+                        {order.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="font-bold text-zinc-900 tabular-nums">
+                        {formatINR(order.grandTotal)}
+                      </span>
+                      <a
+                        href={`/bill/${encodeURIComponent(order.publicBillToken || order.id)}`}
+                        data-testid={`table-tab-bill-${order.id}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-800 transition-colors"
+                      >
+                        <Receipt className="w-3 h-3" />
+                        Pay / e-Bill
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-stone-500">
+                  Hungry for another round?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTableTabOpen(false);
+                    document
+                      .querySelector('main')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white px-3 py-1.5 text-[11px] font-semibold transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  Add More Items
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : dineInPausedWithQr ? (
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 mt-3">
+          <div
+            data-testid="dinein-paused-banner"
+            className="px-4 py-3 rounded-2xl border border-amber-200/90 bg-amber-50 flex items-start gap-2.5 text-xs sm:text-sm font-medium text-amber-950 shadow-[0_2px_10px_rgba(0,0,0,0.03)]"
+          >
+            <PauseCircle className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
+            <span>
+              Table QR dine-in ordering is currently paused. Please order with our staff, or use Delivery/Takeaway below.
             </span>
           </div>
         </div>
@@ -533,23 +894,35 @@ export function CustomerStorefront({
         </div>
       ) : null}
 
-      {/* Ordering Blocked Banner (Closed / Suspended) */}
-      {orderingBlockedReason && (
+      {/* Ordering Blocked Banner (Closed / Suspended / No channels) */}
+      {(orderingBlockedReason || allChannelsUnavailable) && (
         <div className="max-w-5xl mx-auto px-4 sm:px-6 mt-3">
           <div
             data-testid="ordering-blocked-banner"
             className={`px-4 py-3 rounded-2xl border flex items-start gap-3 shadow-[0_2px_12px_rgba(0,0,0,0.03)] ${
-              !restaurant.isActive
+              !restaurant.isActive || allChannelsUnavailable
                 ? 'border-rose-200/80 bg-rose-50 text-rose-900'
-                : 'border-amber-200/80 bg-amber-50 text-amber-900'
+                : canPreorderWhenClosed
+                  ? 'border-emerald-200/80 bg-emerald-50 text-emerald-950'
+                  : 'border-amber-200/80 bg-amber-50 text-amber-900'
             }`}
           >
-            {!restaurant.isActive ? (
+            {!restaurant.isActive || allChannelsUnavailable ? (
               <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
             ) : (
-              <Clock className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
+              <Clock
+                className={`w-4 h-4 mt-0.5 shrink-0 ${
+                  canPreorderWhenClosed ? 'text-emerald-600' : 'text-amber-600'
+                }`}
+              />
             )}
-            <div className="text-xs sm:text-sm font-medium">{orderingBlockedReason}</div>
+            <div className="text-xs sm:text-sm font-medium">
+              {allChannelsUnavailable
+                ? 'Online ordering is currently unavailable. Please order at the counter or scan a table QR.'
+                : canPreorderWhenClosed
+                  ? `${orderingBlockedReason} You can still schedule a Pickup Pre-Order for when the kitchen opens.`
+                  : orderingBlockedReason}
+            </div>
           </div>
         </div>
       )}
@@ -595,6 +968,125 @@ export function CustomerStorefront({
             </button>
           </div>
 
+          {/* Module #10: Smart Dietary / Combos / Allergen Exclusion Bar (hidden when menu_dynamic is OFF) */}
+          {menuDynamicEnabled && (
+            <div
+              data-testid="smart-menu-filter-bar"
+              className="flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 min-w-0">
+                {(
+                  [
+                    { tag: 'jain' as DietaryTag, label: 'Jain' },
+                    { tag: 'vegan' as DietaryTag, label: 'Vegan' },
+                    { tag: 'gluten_free' as DietaryTag, label: 'Gluten-Free' },
+                  ] as const
+                ).map(({ tag, label }) => {
+                  const active = dietaryFilters.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      data-testid={`dietary-chip-${tag}`}
+                      onClick={() => toggleDietaryFilter(tag)}
+                      aria-pressed={active}
+                      className={`h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 border whitespace-nowrap shrink-0 transition-all ${
+                        active
+                          ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                          : 'bg-white text-stone-700 border-stone-200/90 hover:bg-stone-50'
+                      }`}
+                    >
+                      <Leaf className="w-3 h-3" />
+                      {label}
+                    </button>
+                  );
+                })}
+                {comboCount > 0 && (
+                  <button
+                    type="button"
+                    data-testid="combos-filter-chip"
+                    onClick={() => setCombosOnly((prev) => !prev)}
+                    aria-pressed={combosOnly}
+                    className={`h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 border whitespace-nowrap shrink-0 transition-all ${
+                      combosOnly
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : 'bg-amber-50/70 text-amber-900 border-amber-200/90 hover:bg-amber-50'
+                    }`}
+                  >
+                    <Package className="w-3 h-3" />
+                    Combos ({comboCount})
+                  </button>
+                )}
+              </div>
+
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  data-testid="exclude-allergens-button"
+                  onClick={() => setAllergenPopoverOpen((prev) => !prev)}
+                  aria-expanded={allergenPopoverOpen}
+                  className={`h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 border whitespace-nowrap transition-all ${
+                    excludedAllergens.length > 0
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                      : 'bg-white text-stone-700 border-stone-200/90 hover:bg-stone-50'
+                  }`}
+                >
+                  <ShieldAlert className="w-3 h-3" />
+                  Exclude Allergens
+                  {excludedAllergens.length > 0 && (
+                    <span className="ml-0.5 px-1.5 rounded-full bg-white/25 text-[10px] font-bold">
+                      {excludedAllergens.length}
+                    </span>
+                  )}
+                </button>
+
+                {allergenPopoverOpen && (
+                  <div
+                    data-testid="exclude-allergens-popover"
+                    className="absolute right-0 mt-2 w-60 rounded-2xl border border-stone-200 bg-white shadow-xl p-3 z-40 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-zinc-900">
+                        Hide dishes containing:
+                      </span>
+                      {excludedAllergens.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setExcludedAllergens([])}
+                          className="text-[10px] font-semibold text-rose-600 hover:text-rose-700"
+                        >
+                          Clear all
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ALLERGENS.map((allergen) => {
+                        const hidden = excludedAllergens.includes(allergen);
+                        return (
+                          <button
+                            key={allergen}
+                            type="button"
+                            data-testid={`exclude-allergen-${allergen}`}
+                            onClick={() => toggleExcludedAllergen(allergen)}
+                            aria-pressed={hidden}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 border transition-colors ${
+                              hidden
+                                ? 'bg-rose-50 text-rose-800 border-rose-300'
+                                : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                            }`}
+                          >
+                            {hidden && <Check className="w-3 h-3" />}
+                            Hide {ALLERGEN_LABELS[allergen]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {sortedCategories.length > 0 && (
             <div
               className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
@@ -620,11 +1112,12 @@ export function CustomerStorefront({
                       }
                 }
               >
-                All ({menuItems.length})
+                All ({visibleMenuItems.length})
               </button>
               {sortedCategories.map((cat) => {
                 const isSelected = activeCategoryId === cat.id;
-                const count = menuItems.filter((m) => m.categoryId === cat.id).length;
+                const count = visibleMenuItems.filter((m) => m.categoryId === cat.id).length;
+                if (count === 0) return null;
                 return (
                   <button
                     key={cat.id}
@@ -657,25 +1150,47 @@ export function CustomerStorefront({
 
       {/* Editorial Menu Grid */}
       <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-7 space-y-9">
+        {menuDynamicEnabled && outOfStockCartItems.length > 0 && (
+          <div
+            data-testid="cart-oos-warning"
+            className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-start gap-2.5 text-xs font-medium text-rose-900 shadow-xs"
+          >
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
+            <span>
+              <strong>Item went out of stock:</strong>{' '}
+              {outOfStockCartItems.map((c) => c.name).join(', ')}. Please remove{' '}
+              {outOfStockCartItems.length === 1 ? 'it' : 'them'} from your cart before checking out.
+            </span>
+          </div>
+        )}
+
         {groupedSections.length === 0 ? (
           <div className="bg-white border border-stone-200/80 shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-3xl py-16 px-6 text-center">
             <div className="w-14 h-14 rounded-2xl bg-stone-100 flex items-center justify-center mx-auto mb-4">
               <UtensilsCrossed className="w-6 h-6 text-stone-400" />
             </div>
             <h2 className="text-base font-bold text-zinc-900">
-              {menuItems.length === 0 ? 'Menu coming soon' : 'No matching dishes'}
+              {visibleMenuItems.length === 0 ? 'Menu coming soon' : 'No matching dishes'}
             </h2>
             <p className="text-xs text-stone-500 mt-1.5 max-w-sm mx-auto leading-relaxed">
-              {menuItems.length === 0
+              {visibleMenuItems.length === 0
                 ? `Add categories and dishes from the ${restaurant.name} Owner Panel to populate this storefront.`
-                : 'Try clearing your search term, turning off Veg Only, or choosing All categories.'}
+                : 'Try clearing your search term, dietary chips, allergen exclusions, or choosing All categories.'}
             </p>
-            {(searchQuery || vegOnly || activeCategoryId !== 'all') && (
+            {(searchQuery ||
+              vegOnly ||
+              activeCategoryId !== 'all' ||
+              dietaryFilters.length > 0 ||
+              combosOnly ||
+              excludedAllergens.length > 0) && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setVegOnly(false);
+                  setDietaryFilters([]);
+                  setCombosOnly(false);
+                  setExcludedAllergens([]);
                   setActiveCategoryId('all');
                 }}
                 className="mt-5 px-4 py-2 rounded-xl border border-stone-200/80 bg-white text-xs font-semibold text-zinc-800 hover:bg-stone-50 transition-colors"
@@ -699,32 +1214,87 @@ export function CustomerStorefront({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
                 {items.map((item) => {
                   const qty = qtyByItemId[item.id] || 0;
-                  const unavailable = !item.inStock || Boolean(orderingBlockedReason);
+                  const unavailable = !item.inStock || disableMenuOrdering;
                   const isBestseller = BESTSELLER_ITEM_IDS.has(item.id);
-                  const isCustom = isCustomizableMenuItem(item);
+                  const isCustom = menuDynamicEnabled && isCustomizableMenuItem(item);
+                  const savings =
+                    menuDynamicEnabled && item.isCombo
+                      ? computeComboSavings(item.price, item.compareAtPrice)
+                      : 0;
+                  const comboSummary =
+                    menuDynamicEnabled && item.isCombo
+                      ? formatComboSummary(item.comboItems)
+                      : '';
+                  const spiceLevel =
+                    menuDynamicEnabled && item.spiceLevel && item.spiceLevel !== 'none'
+                      ? item.spiceLevel
+                      : null;
+                  const extraDietaryTags = menuDynamicEnabled
+                    ? (item.dietaryTags ?? []).filter(
+                        (t) => t === 'jain' || t === 'vegan' || t === 'gluten_free'
+                      )
+                    : [];
+                  const dishAllergens = menuDynamicEnabled ? item.allergens ?? [] : [];
 
                   return (
                     <article
                       key={item.id}
                       data-testid={`dish-card-${item.id}`}
-                      className={`bg-white border border-stone-200/80 rounded-2xl p-4 sm:p-5 flex gap-4 justify-between shadow-[0_2px_12px_rgba(0,0,0,0.04)] transition-all duration-200 ${
-                        item.inStock
-                          ? 'hover:-translate-y-0.5 hover:shadow-md hover:border-stone-300/90'
-                          : 'bg-stone-50/70'
+                      className={`rounded-2xl p-4 sm:p-5 flex gap-4 justify-between shadow-[0_2px_12px_rgba(0,0,0,0.04)] transition-all duration-200 border ${
+                        !item.inStock
+                          ? 'bg-stone-50/70 border-stone-200/80'
+                          : menuDynamicEnabled && item.isCombo
+                            ? 'bg-amber-50/25 border-amber-200/90 hover:-translate-y-0.5 hover:shadow-md hover:border-amber-300'
+                            : 'bg-white border-stone-200/80 hover:-translate-y-0.5 hover:shadow-md hover:border-stone-300/90'
                       }`}
                     >
                       {/* Left: Editorial Dish Details */}
                       <div className="flex-1 min-w-0 flex flex-col">
                         <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                           <FoodTypeBadge isVeg={item.isVeg} size="sm" />
-                          {isBestseller && item.inStock && (
+                          {menuDynamicEnabled && item.isCombo && (
+                            <span
+                              data-testid={`combo-badge-${item.id}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300/80"
+                            >
+                              <Package className="w-2.5 h-2.5" />
+                              {savings > 0 ? `COMBO • Save ${formatINR(savings)}` : 'COMBO'}
+                            </span>
+                          )}
+                          {isBestseller && item.inStock && !item.isCombo && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
                               <Sparkles className="w-2.5 h-2.5 text-amber-600" />
                               Bestseller
                             </span>
                           )}
+                          {spiceLevel && (
+                            <span
+                              data-testid={`spice-badge-${item.id}`}
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                spiceLevel === 'spicy'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : spiceLevel === 'medium'
+                                    ? 'bg-orange-50 text-orange-700 border-orange-200'
+                                    : 'bg-amber-50/70 text-amber-700 border-amber-200/70'
+                              }`}
+                            >
+                              <Flame className="w-2.5 h-2.5" />
+                              {SPICE_LEVEL_LABELS[spiceLevel]}
+                            </span>
+                          )}
+                          {extraDietaryTags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80"
+                            >
+                              {tag === 'gluten_free' ? 'GF' : tag === 'jain' ? 'Jain' : 'Vegan'}
+                            </span>
+                          ))}
                           {!item.inStock && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-stone-200/80 text-stone-600">
+                            <span
+                              data-testid={`sold-out-badge-${item.id}`}
+                              className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-stone-200/80 text-stone-600"
+                            >
                               Sold Out
                             </span>
                           )}
@@ -739,16 +1309,40 @@ export function CustomerStorefront({
                         <p className="text-xs text-stone-500 leading-relaxed mt-1.5 line-clamp-2">
                           {item.description}
                         </p>
-                        <div className="mt-auto pt-3 flex flex-wrap items-center gap-2">
+                        {comboSummary && (
                           <p
-                            className={`text-sm font-bold tabular-nums ${
-                              item.inStock ? 'text-zinc-900' : 'text-stone-400'
-                            }`}
+                            data-testid={`combo-summary-${item.id}`}
+                            className="text-[11px] font-medium text-amber-900/90 mt-1.5 bg-amber-50/90 border border-amber-200/60 rounded-lg px-2 py-1 leading-snug"
                           >
-                            {item.variants && item.variants.length > 0
-                              ? `From ${formatINR(getDishStartingPrice(item))}`
-                              : formatINR(item.price)}
+                            Includes: {comboSummary}
                           </p>
+                        )}
+                        {dishAllergens.length > 0 && (
+                          <p
+                            data-testid={`allergen-info-${item.id}`}
+                            className="text-[10px] font-medium text-stone-500 mt-1.5"
+                          >
+                            Contains:{' '}
+                            {dishAllergens.map((a) => ALLERGEN_LABELS[a]).join(', ')}
+                          </p>
+                        )}
+                        <div className="mt-auto pt-3 flex flex-wrap items-center gap-2">
+                          <div className="flex items-baseline gap-1.5">
+                            <p
+                              className={`text-sm font-bold tabular-nums ${
+                                item.inStock ? 'text-zinc-900' : 'text-stone-400'
+                              }`}
+                            >
+                              {menuDynamicEnabled && item.variants && item.variants.length > 0
+                                ? `From ${formatINR(getDishStartingPrice(item))}`
+                                : formatINR(item.price)}
+                            </p>
+                            {savings > 0 && item.compareAtPrice && (
+                              <span className="text-[11px] text-stone-400 line-through tabular-nums">
+                                {formatINR(item.compareAtPrice)}
+                              </span>
+                            )}
+                          </div>
                           {isCustom && (
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-stone-100 text-stone-600 border border-stone-200/70">
                               Customizable
@@ -789,7 +1383,7 @@ export function CustomerStorefront({
                             >
                               <button
                                 type="button"
-                                disabled={Boolean(orderingBlockedReason)}
+                                disabled={disableMenuOrdering}
                                 onClick={() => handleDishDecrementClick(item)}
                                 aria-label={`Remove one ${item.name}`}
                                 className="w-8 h-full flex items-center justify-center hover:bg-black/10 disabled:opacity-50 transition-colors"
@@ -804,7 +1398,7 @@ export function CustomerStorefront({
                               </span>
                               <button
                                 type="button"
-                                disabled={Boolean(orderingBlockedReason)}
+                                disabled={disableMenuOrdering}
                                 onClick={() => handleDishAddClick(item)}
                                 aria-label={`Add one more ${item.name}`}
                                 className="w-8 h-full flex items-center justify-center hover:bg-black/10 disabled:opacity-50 transition-colors"
@@ -949,6 +1543,11 @@ export function CustomerStorefront({
         invalidTableQr={invalidTableQr}
         verifyingTableQr={verifyingTableQr}
         trackedOrder={trackedOrder}
+        deliveryEnabled={deliveryEnabled}
+        takeawayEnabled={takeawayEnabled}
+        dineInEnabled={dineInEnabled}
+        orderLiveTrackingEnabled={orderLiveTrackingEnabled}
+        paymentsSplitEnabled={paymentsSplitEnabled}
         orderingBlockedReason={orderingBlockedReason}
         onClose={() => setDrawerOpen(false)}
         onSwitchToTracker={() => setDrawerMode('tracker')}
@@ -959,6 +1558,17 @@ export function CustomerStorefront({
         onClearCart={onClearCart}
         onPlaceOrder={async (params) => {
           const order = await onPlaceOrder(params);
+          if (order.orderType === 'dine_in' && activeTableTabKey) {
+            setTableTabMap((prev) => {
+              const current = prev[activeTableTabKey] ?? [];
+              const updatedIds = current.includes(order.id)
+                ? current
+                : [order.id, ...current];
+              const next = { ...prev, [activeTableTabKey]: updatedIds };
+              writeStoredTableTabMap(next);
+              return next;
+            });
+          }
           setDrawerMode('tracker');
           return order;
         }}

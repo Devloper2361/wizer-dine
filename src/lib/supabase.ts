@@ -32,12 +32,18 @@ function readSupabaseAnonKey(): string {
   );
 }
 
+export function isSupabaseOptInEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_USE_SUPABASE === 'true';
+}
+
 export function getSupabaseConfigInfo(): {
   configured: boolean;
+  optInEnabled: boolean;
   hasUrl: boolean;
   hasAnonKey: boolean;
   urlHost: string | null;
 } {
+  const optInEnabled = isSupabaseOptInEnabled();
   const url = readSupabaseUrl();
   const key = readSupabaseAnonKey();
   let urlHost: string | null = null;
@@ -51,11 +57,35 @@ export function getSupabaseConfigInfo(): {
   const hasUrl = Boolean(url && urlHost);
   const hasAnonKey = Boolean(key && key.length >= 20);
   return {
-    configured: hasUrl && hasAnonKey,
+    configured: optInEnabled && hasUrl && hasAnonKey,
+    optInEnabled,
     hasUrl,
     hasAnonKey,
     urlHost,
   };
+}
+
+export function readServerSupabaseConfig(): { url: string; anonKey: string } | null {
+  if (!isSupabaseOptInEnabled()) return null;
+  const url = (
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    ''
+  ).trim();
+  const anonKey = (
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  if (!url || !anonKey || anonKey.length < 20) return null;
+  try {
+    new URL(url);
+    return { url, anonKey };
+  } catch {
+    return null;
+  }
 }
 
 export function isSupabaseConfigured(): boolean {
@@ -65,7 +95,10 @@ export function isSupabaseConfigured(): boolean {
 let cachedClient: SupabaseClient | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {
-  if (!isSupabaseConfigured()) return null;
+  if (!isSupabaseConfigured()) {
+    cachedClient = null;
+    return null;
+  }
   if (cachedClient) return cachedClient;
 
   const url = readSupabaseUrl();

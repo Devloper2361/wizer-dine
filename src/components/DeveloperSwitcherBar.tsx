@@ -10,6 +10,7 @@ import {
   Cloud,
   HardDrive,
   LogOut,
+  Lock,
 } from 'lucide-react';
 import type { DataMode, PortalView, Restaurant } from '@/src/types';
 
@@ -22,6 +23,7 @@ interface DeveloperSwitcherBarProps {
   dataMode: DataMode;
   userEmail?: string | null;
   onSignOut?: () => void;
+  impersonationLocked?: boolean;
 }
 
 const PORTALS: {
@@ -44,6 +46,7 @@ export function DeveloperSwitcherBar({
   dataMode,
   userEmail,
   onSignOut,
+  impersonationLocked = false,
 }: DeveloperSwitcherBarProps) {
   const activeRestaurant = restaurants.find((r) => r.id === selectedRestaurantId);
   const isCloud = dataMode === 'supabase';
@@ -130,8 +133,18 @@ export function DeveloperSwitcherBar({
             <select
               aria-label="Active restaurant tenant"
               value={selectedRestaurantId}
+              disabled={impersonationLocked}
+              title={
+                impersonationLocked
+                  ? 'Tenant locked during active Super Admin impersonation'
+                  : undefined
+              }
               onChange={(e) => onSelectRestaurant(e.target.value)}
-              className="h-8 pl-5 sm:pl-7 pr-5 sm:pr-7 rounded-md bg-slate-900 border border-slate-700 text-[11px] sm:text-xs font-medium text-white appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-white/30 truncate w-full"
+              className={`h-8 pl-5 sm:pl-7 pr-5 sm:pr-7 rounded-md bg-slate-900 border border-slate-700 text-[11px] sm:text-xs font-medium text-white appearance-none focus:outline-none focus:ring-2 focus:ring-white/30 truncate w-full ${
+                impersonationLocked
+                  ? 'opacity-75 cursor-not-allowed'
+                  : 'cursor-pointer'
+              }`}
             >
               {restaurants.length === 0 ? (
                 <option value="" className="bg-slate-900 text-slate-300">
@@ -145,10 +158,17 @@ export function DeveloperSwitcherBar({
                 ))
               )}
             </select>
-            <ChevronDown
-              className="w-3.5 h-3.5 text-slate-400 absolute right-1.5 sm:right-2 pointer-events-none"
-              aria-hidden="true"
-            />
+            {impersonationLocked ? (
+              <Lock
+                className="w-3 h-3 text-amber-400 absolute right-2 pointer-events-none"
+                aria-hidden="true"
+              />
+            ) : (
+              <ChevronDown
+                className="w-3.5 h-3.5 text-slate-400 absolute right-1.5 sm:right-2 pointer-events-none"
+                aria-hidden="true"
+              />
+            )}
           </div>
 
           {isCloud && userEmail && onSignOut && (

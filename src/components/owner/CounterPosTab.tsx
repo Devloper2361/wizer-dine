@@ -13,7 +13,22 @@ import {
   CheckCircle2,
   UtensilsCrossed,
   MessageCircle,
+  Clock,
+  CalendarClock,
+  CreditCard,
+  SplitSquareHorizontal,
 } from 'lucide-react';
+import {
+  SPLIT_PAYMENT_METHOD_LABELS,
+  fromPaise,
+  toPaise,
+  validateMixedTenderSplits,
+} from '@/src/lib/paymentSplits';
+import {
+  generatePickupSlots,
+  normalizePickupConfig,
+  validateScheduledPickupSlot,
+} from '@/src/lib/pickupSlots';
 import {
   calculateBill,
   computeGstSplit,
@@ -28,6 +43,12 @@ import {
   getDishStartingPrice,
   isCustomizableMenuItem,
 } from '@/src/lib/growth';
+import {
+  isPincodeServiceable,
+  sanitizeDeliveryInstructions,
+  sanitizeDeliveryLandmark,
+  sanitizeDeliveryPincode,
+} from '@/src/lib/security';
 import { FoodTypeBadge, SafeFoodImage } from '@/src/components/shared/FoodIndicators';
 import { DishCustomizeModal } from '@/src/components/storefront/DishCustomizeModal';
 import { ThermalBillModal } from '@/src/components/owner/ThermalBillModal';
@@ -49,17 +70,33 @@ export interface CreateDirectOrderPayload {
   customerName?: string;
   customerPhone?: string;
   deliveryAddress?: string;
+  deliveryLandmark?: string;
+  deliveryPincode?: string;
+  deliveryInstructions?: string;
   orderType: OrderType;
   tableNumber?: string;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   upiRef?: string;
+  isScheduled?: boolean;
+  scheduledFor?: string;
+  paymentSplits?: Array<{
+    label: string;
+    paymentMethod: 'upi_qr' | 'card' | 'cash' | 'cod';
+    amount: number;
+    status?: 'pending' | 'paid' | 'failed';
+    transactionRef?: string;
+  }>;
 }
 
 interface CounterPosTabProps {
   restaurant: Restaurant;
   categories: Category[];
   menuItems: MenuItem[];
+  deliveryEnabled?: boolean;
+  takeawayEnabled?: boolean;
+  dineInEnabled?: boolean;
+  paymentsSplitEnabled?: boolean;
   onCreateDirectOrder: (payload: CreateDirectOrderPayload) => Promise<Order>;
   onMarkEBillSent?: (orderId: string, customerPhone?: string) => void;
 }
@@ -68,6 +105,10 @@ export function CounterPosTab({
   restaurant,
   categories,
   menuItems,
+  deliveryEnabled = true,
+  takeawayEnabled = true,
+  dineInEnabled = true,
+  paymentsSplitEnabled = true,
   onCreateDirectOrder,
   onMarkEBillSent,
 }: CounterPosTabProps) {
@@ -77,12 +118,68 @@ export function CounterPosTab({
   const [posCart, setPosCart] = useState<CartItem[]>([]);
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
 
-  const [orderType, setOrderType] = useState<OrderType>('dine_in');
+  const pickupConfig = useMemo(() => normalizePickupConfig(restaurant), [restaurant]);
+  const pickupDayGroups = useMemo(() => {
+    if (!takeawayEnabled || !pickupConfig.allowScheduledPreorders) return [];
+    return generatePickupSlots({
+      openingTime: restaurant.openingTime,
+      closingTime: restaurant.closingTime,
+      estimatedPickupMins: pickupConfig.estimatedPickupMins,
+      slotIntervalMins: pickupConfig.preorderSlotIntervalMins,
+      maxDaysAhead: pickupConfig.preorderMaxDaysAhead,
+    });
+  }, [
+    takeawayEnabled,
+    pickupConfig.allowScheduledPreorders,
+    pickupConfig.estimatedPickupMins,
+    pickupConfig.preorderSlotIntervalMins,
+    pickupConfig.preorderMaxDaysAhead,
+    restaurant.openingTime,
+    restaurant.closingTime,
+  ]);
+
+  const [selectedOrderType, setSelectedOrderType] = useState<OrderType>('dine_in');
+  const orderType: OrderType =
+    !deliveryEnabled && selectedOrderType === 'delivery'
+      ? 'dine_in'
+      : !takeawayEnabled && selectedOrderType === 'pickup'
+        ? 'dine_in'
+        : selectedOrderType;
+  const [pickupMode, setPickupMode] = useState<'asap' | 'scheduled'>('asap');
+  const [selectedSlotDayKey, setSelectedSlotDayKey] = useState<string>('');
+  const [selectedSlotIso, setSelectedSlotIso] = useState<string>('');
+
+  const effectivePickupMode: 'asap' | 'scheduled' =
+    !pickupConfig.allowScheduledPreorders || pickupDayGroups.length === 0
+      ? 'asap'
+      : pickupMode;
+
+  const activeDayGroup = useMemo(() => {
+    if (pickupDayGroups.length === 0) return null;
+    return pickupDayGroups.find((g) => g.dateKey === selectedSlotDayKey) || pickupDayGroups[0];
+  }, [pickupDayGroups, selectedSlotDayKey]);
+
+  const effectiveSelectedSlotIso = useMemo(() => {
+    if (effectivePickupMode !== 'scheduled' || pickupDayGroups.length === 0) return '';
+    const allSlots = pickupDayGroups.flatMap((g) => g.slots);
+    if (selectedSlotIso && allSlots.some((s) => s.iso === selectedSlotIso)) {
+      return selectedSlotIso;
+    }
+    return activeDayGroup?.slots[0]?.iso || allSlots[0]?.iso || '';
+  }, [effectivePickupMode, pickupDayGroups, selectedSlotIso, activeDayGroup]);
+
   const [tableNumber, setTableNumber] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryLandmark, setDeliveryLandmark] = useState('');
+  const [deliveryPincode, setDeliveryPincode] = useState('');
+  const [deliveryInstructions, setDeliveryInstructions] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('counter_cash');
+  const [splitTenderEnabled, setSplitTenderEnabled] = useState<boolean>(false);
+  const [splitCash, setSplitCash] = useState<string>('');
+  const [splitUpi, setSplitUpi] = useState<string>('');
+  const [splitCard, setSplitCard] = useState<string>('');
   const [markAsPaid, setMarkAsPaid] = useState<boolean>(true);
   const [upiRef, setUpiRef] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -226,12 +323,28 @@ export function CounterPosTab({
       calculateBill({
         subtotal,
         deliveryFee: restaurant.deliveryFee,
+        freeDeliveryAbove: restaurant.freeDeliveryAbove,
         packagingFee: restaurant.packagingFee,
         gstPercent: restaurant.gstPercent,
+        serviceChargePercent: restaurant.dineInServiceChargePercent,
         orderType,
       }),
-    [subtotal, restaurant.deliveryFee, restaurant.packagingFee, restaurant.gstPercent, orderType]
+    [
+      subtotal,
+      restaurant.deliveryFee,
+      restaurant.freeDeliveryAbove,
+      restaurant.packagingFee,
+      restaurant.gstPercent,
+      restaurant.dineInServiceChargePercent,
+      orderType,
+    ]
   );
+
+  const freeDeliveryThreshold = Math.max(0, Number(restaurant.freeDeliveryAbove ?? 0));
+  const deliveryWaivedByThreshold =
+    orderType === 'delivery' &&
+    freeDeliveryThreshold > 0 &&
+    subtotal >= freeDeliveryThreshold;
 
   const gstSplit = useMemo(
     () => computeGstSplit(bill.gstAmount, bill.gstPercent),
@@ -253,16 +366,112 @@ export function CounterPosTab({
       setError('Add at least one dish to build the bill.');
       return;
     }
-    if (orderType === 'delivery' && !deliveryAddress.trim()) {
-      setError('Enter a delivery address for delivery orders.');
+    if (!deliveryEnabled && orderType === 'delivery') {
+      setError('Delivery channel is currently disabled for this restaurant.');
       return;
     }
+    if (!takeawayEnabled && orderType === 'pickup') {
+      setError('Takeaway / Pickup channel is currently disabled for this restaurant.');
+      return;
+    }
+    let validatedScheduledFor: string | undefined;
+    const isScheduledPickup = orderType === 'pickup' && effectivePickupMode === 'scheduled';
+    if (isScheduledPickup) {
+      const slotCheck = validateScheduledPickupSlot({
+        openingTime: restaurant.openingTime,
+        closingTime: restaurant.closingTime,
+        estimatedPickupMins: pickupConfig.estimatedPickupMins,
+        slotIntervalMins: pickupConfig.preorderSlotIntervalMins,
+        maxDaysAhead: pickupConfig.preorderMaxDaysAhead,
+        scheduledForIso: effectiveSelectedSlotIso,
+      });
+      if (!slotCheck.valid) {
+        setError(slotCheck.error);
+        return;
+      }
+      validatedScheduledFor = slotCheck.normalizedIso;
+    }
+    const cleanPincode = sanitizeDeliveryPincode(deliveryPincode);
+    if (orderType === 'delivery') {
+      if (!deliveryAddress.trim()) {
+        setError('Enter a delivery address for delivery orders.');
+        return;
+      }
+      const pinCheck = isPincodeServiceable(
+        restaurant.serviceablePincodes,
+        deliveryPincode
+      );
+      if (!pinCheck.serviceable) {
+        if (pinCheck.reason === 'invalid') {
+          setError('Enter a valid 6-digit Indian PIN code.');
+        } else if (pinCheck.reason === 'required') {
+          setError('Enter a 6-digit PIN code to confirm delivery zone.');
+        } else {
+          setError(`PIN code ${cleanPincode} is outside the delivery zone.`);
+        }
+        return;
+      }
+    }
+    const effectivePaymentMethod: PaymentMethod =
+      !paymentsSplitEnabled && paymentMethod === 'card'
+        ? 'counter_cash'
+        : paymentMethod;
+    const useSplitTender = paymentsSplitEnabled && splitTenderEnabled;
+
+    let builtPaymentSplits: CreateDirectOrderPayload['paymentSplits'] = undefined;
+    if (useSplitTender) {
+      const legs: Array<{
+        label: string;
+        paymentMethod: 'upi_qr' | 'card' | 'cash';
+        amount: number;
+        status: 'pending' | 'paid';
+      }> = [];
+      const cashAmt = Number(splitCash) || 0;
+      const upiAmt = Number(splitUpi) || 0;
+      const cardAmt = Number(splitCard) || 0;
+      if (cashAmt > 0) {
+        legs.push({
+          label: 'Cash Share',
+          paymentMethod: 'cash',
+          amount: cashAmt,
+          status: markAsPaid ? 'paid' : 'pending',
+        });
+      }
+      if (upiAmt > 0) {
+        legs.push({
+          label: 'UPI Share',
+          paymentMethod: 'upi_qr',
+          amount: upiAmt,
+          status: markAsPaid ? 'paid' : 'pending',
+        });
+      }
+      if (cardAmt > 0) {
+        legs.push({
+          label: 'Card Share',
+          paymentMethod: 'card',
+          amount: cardAmt,
+          status: markAsPaid ? 'paid' : 'pending',
+        });
+      }
+      const splitCheck = validateMixedTenderSplits(bill.grandTotal, legs);
+      if (!splitCheck.ok) {
+        setError(splitCheck.error);
+        return;
+      }
+      builtPaymentSplits = splitCheck.legs.map((l) => ({
+        label: l.label,
+        paymentMethod: l.paymentMethod,
+        amount: l.amount,
+        status: markAsPaid ? 'paid' : 'pending',
+      }));
+    }
+
     setError('');
     setSubmitting(true);
     try {
       const paymentStatus: PaymentStatus = markAsPaid
         ? 'paid'
-        : paymentMethod === 'upi_qr'
+        : effectivePaymentMethod === 'upi_qr' || effectivePaymentMethod === 'card'
           ? 'pending_verification'
           : 'unpaid';
 
@@ -271,11 +480,24 @@ export function CounterPosTab({
         customerName: customerName.trim() || 'Walk-in Guest',
         customerPhone: customerPhone.trim(),
         deliveryAddress: orderType === 'delivery' ? deliveryAddress.trim() : undefined,
+        deliveryLandmark:
+          orderType === 'delivery'
+            ? sanitizeDeliveryLandmark(deliveryLandmark) || undefined
+            : undefined,
+        deliveryPincode:
+          orderType === 'delivery' ? cleanPincode || undefined : undefined,
+        deliveryInstructions:
+          orderType === 'delivery'
+            ? sanitizeDeliveryInstructions(deliveryInstructions) || undefined
+            : undefined,
         orderType,
+        isScheduled: isScheduledPickup,
+        scheduledFor: isScheduledPickup ? validatedScheduledFor : undefined,
         tableNumber: orderType === 'dine_in' ? tableNumber.trim() : undefined,
-        paymentMethod,
+        paymentMethod: effectivePaymentMethod,
         paymentStatus,
-        upiRef: paymentMethod === 'upi_qr' ? upiRef.trim() : undefined,
+        upiRef: effectivePaymentMethod === 'upi_qr' ? upiRef.trim() : undefined,
+        paymentSplits: builtPaymentSplits,
       });
 
       setPosCart([]);
@@ -283,7 +505,17 @@ export function CounterPosTab({
       setCustomerName('');
       setCustomerPhone('');
       setDeliveryAddress('');
+      setDeliveryLandmark('');
+      setDeliveryPincode('');
+      setDeliveryInstructions('');
       setUpiRef('');
+      setSplitTenderEnabled(false);
+      setSplitCash('');
+      setSplitUpi('');
+      setSplitCard('');
+      setPickupMode('asap');
+      setSelectedSlotDayKey('');
+      setSelectedSlotIso('');
       setHighlightWhatsApp(sendWhatsAppAfter);
       setReceiptOrder(created);
     } catch (err) {
@@ -485,29 +717,119 @@ export function CounterPosTab({
           )}
 
           {/* Order Type Selector */}
-          <div className="grid grid-cols-3 p-1 rounded-xl bg-zinc-100 border border-zinc-200/70">
-            {(
-              [
-                { id: 'dine_in', label: 'Dine-In' },
-                { id: 'pickup', label: 'Pickup' },
-                { id: 'delivery', label: 'Delivery' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                data-testid={`pos-order-type-${opt.id}`}
-                onClick={() => setOrderType(opt.id)}
-                className={`h-8 rounded-lg text-xs font-semibold transition-all ${
-                  orderType === opt.id
-                    ? 'bg-white text-zinc-900 shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
+          {(() => {
+            const options: { id: OrderType; label: string }[] = [
+              { id: 'dine_in', label: 'Dine-In' },
+              ...(takeawayEnabled ? [{ id: 'pickup' as const, label: 'Pickup' }] : []),
+              ...(deliveryEnabled ? [{ id: 'delivery' as const, label: 'Delivery' }] : []),
+            ];
+            return (
+              <div
+                className={`grid ${
+                  options.length === 1
+                    ? 'grid-cols-1'
+                    : options.length === 2
+                      ? 'grid-cols-2'
+                      : 'grid-cols-3'
+                } p-1 rounded-xl bg-zinc-100 border border-zinc-200/70`}
               >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+                {options.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`pos-order-type-${opt.id}`}
+                    onClick={() => setSelectedOrderType(opt.id)}
+                    className={`h-8 rounded-lg text-xs font-semibold transition-all ${
+                      orderType === opt.id
+                        ? 'bg-white text-zinc-900 shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
+          {takeawayEnabled && orderType === 'pickup' && pickupConfig.allowScheduledPreorders && pickupDayGroups.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-sky-200/80 bg-sky-50/50 p-3">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-white border border-sky-100">
+                <button
+                  type="button"
+                  data-testid="pos-pickup-mode-asap"
+                  onClick={() => setPickupMode('asap')}
+                  className={`h-7 rounded-md text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all ${
+                    effectivePickupMode === 'asap'
+                      ? 'bg-zinc-900 text-white shadow-xs'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  <Clock className="w-3 h-3" />
+                  ASAP (~{pickupConfig.estimatedPickupMins}m)
+                </button>
+                <button
+                  type="button"
+                  data-testid="pos-pickup-mode-scheduled"
+                  onClick={() => setPickupMode('scheduled')}
+                  className={`h-7 rounded-md text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all ${
+                    effectivePickupMode === 'scheduled'
+                      ? 'bg-zinc-900 text-white shadow-xs'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  <CalendarClock className="w-3 h-3" />
+                  Schedule Pre-Order
+                </button>
+              </div>
+              {effectivePickupMode === 'scheduled' && activeDayGroup && (
+                <div className="space-y-1.5">
+                  <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    {pickupDayGroups.map((group) => {
+                      const active = group.dateKey === activeDayGroup.dateKey;
+                      return (
+                        <button
+                          key={group.dateKey}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSlotDayKey(group.dateKey);
+                            setSelectedSlotIso(group.slots[0]?.iso || '');
+                          }}
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap border ${
+                            active
+                              ? 'bg-zinc-900 text-white border-zinc-900'
+                              : 'bg-white text-zinc-600 border-zinc-200'
+                          }`}
+                        >
+                          {group.dayLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 max-h-28 overflow-y-auto pr-0.5">
+                    {activeDayGroup.slots.map((slot) => {
+                      const active = effectiveSelectedSlotIso === slot.iso;
+                      return (
+                        <button
+                          key={slot.iso}
+                          type="button"
+                          data-testid="pos-pickup-slot-chip"
+                          onClick={() => setSelectedSlotIso(slot.iso)}
+                          className={`h-7 rounded-md border text-[10px] font-semibold tabular-nums ${
+                            active
+                              ? 'bg-zinc-900 text-white border-zinc-900'
+                              : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                          }`}
+                        >
+                          {slot.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Guest & Table Inputs */}
           <div className="grid grid-cols-2 gap-2.5">
@@ -530,25 +852,73 @@ export function CounterPosTab({
           </div>
 
           {orderType === 'dine_in' && (
-            <input
-              type="text"
-              value={tableNumber}
-              onChange={(e) => setTableNumber(e.target.value)}
-              placeholder="Table number (e.g. 5 or A-2)"
-              data-testid="pos-table-number"
-              className="w-full h-9 px-3 rounded-xl border border-zinc-200/80 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
-            />
+            <div className="space-y-1">
+              <input
+                type="text"
+                value={tableNumber}
+                onChange={(e) => setTableNumber(e.target.value)}
+                placeholder="Table number (e.g. 5 or A-2)"
+                data-testid="pos-table-number"
+                className="w-full h-9 px-3 rounded-xl border border-zinc-200/80 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+              />
+              {!dineInEnabled && (
+                <p
+                  data-testid="pos-walkin-only-note"
+                  className="text-[11px] text-amber-700 font-medium px-0.5"
+                >
+                  Walk-in billing active · Table QR self-ordering is paused
+                </p>
+              )}
+            </div>
           )}
 
           {orderType === 'delivery' && (
-            <input
-              type="text"
-              value={deliveryAddress}
-              onChange={(e) => setDeliveryAddress(e.target.value)}
-              placeholder="Delivery address *"
-              data-testid="pos-delivery-address"
-              className="w-full h-9 px-3 rounded-xl border border-zinc-200/80 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
-            />
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={deliveryAddress}
+                onChange={(e) => setDeliveryAddress(e.target.value)}
+                placeholder="Delivery address *"
+                data-testid="pos-delivery-address"
+                className="w-full h-9 px-3 rounded-xl border border-zinc-200/80 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={deliveryLandmark}
+                  maxLength={120}
+                  onChange={(e) => setDeliveryLandmark(e.target.value)}
+                  placeholder="Landmark (optional)"
+                  data-testid="pos-delivery-landmark"
+                  className="h-9 px-3 rounded-xl border border-zinc-200/80 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={deliveryPincode}
+                  onChange={(e) =>
+                    setDeliveryPincode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                  }
+                  placeholder={
+                    (restaurant.serviceablePincodes ?? []).length > 0
+                      ? '6-digit PIN *'
+                      : '6-digit PIN (optional)'
+                  }
+                  data-testid="pos-delivery-pincode"
+                  className="h-9 px-3 rounded-xl border border-zinc-200/80 text-xs font-mono text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                />
+              </div>
+              <input
+                type="text"
+                value={deliveryInstructions}
+                maxLength={200}
+                onChange={(e) => setDeliveryInstructions(e.target.value)}
+                placeholder="Rider note / instructions (optional)"
+                data-testid="pos-delivery-instructions"
+                className="w-full h-9 px-3 rounded-xl border border-zinc-200/80 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+              />
+            </div>
           )}
 
           {/* Bill Line Items */}
@@ -626,7 +996,7 @@ export function CounterPosTab({
 
           {/* Payment Mode */}
           <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-2">
+            <div className={`grid gap-2 ${paymentsSplitEnabled ? 'grid-cols-3' : 'grid-cols-2'}`}>
               <button
                 type="button"
                 data-testid="pos-pay-cash"
@@ -653,7 +1023,117 @@ export function CounterPosTab({
                 <QrCode className="w-3.5 h-3.5" />
                 UPI QR
               </button>
+              {paymentsSplitEnabled && (
+                <button
+                  type="button"
+                  data-testid="pos-pay-card"
+                  onClick={() => handleSelectPaymentMethod('card')}
+                  className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    paymentMethod === 'card'
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                  }`}
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  Card
+                </button>
+              )}
             </div>
+
+            {paymentsSplitEnabled && (
+              <div className="space-y-2">
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-indigo-200/80 bg-indigo-50/40 text-xs cursor-pointer">
+                  <span className="font-semibold text-indigo-950 inline-flex items-center gap-1.5">
+                    <SplitSquareHorizontal className="w-3.5 h-3.5 text-indigo-600" />
+                    Split Payment (Mixed Tender)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={splitTenderEnabled}
+                    onChange={(e) => setSplitTenderEnabled(e.target.checked)}
+                    data-testid="pos-split-tender-toggle"
+                    className="w-4 h-4 rounded accent-indigo-600"
+                  />
+                </label>
+
+                {splitTenderEnabled && (() => {
+                  const enteredPaise =
+                    toPaise(Number(splitCash) || 0) +
+                    toPaise(Number(splitUpi) || 0) +
+                    toPaise(Number(splitCard) || 0);
+                  const remainingPaise = toPaise(bill.grandTotal) - enteredPaise;
+                  const balanced = remainingPaise === 0 && bill.grandTotal > 0;
+                  return (
+                    <div
+                      data-testid="pos-split-tender-inputs"
+                      className="rounded-xl border border-indigo-200 bg-white p-3 space-y-2"
+                    >
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="space-y-0.5">
+                          <label className="text-[10px] font-semibold text-zinc-600">
+                            {SPLIT_PAYMENT_METHOD_LABELS.cash} (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={splitCash}
+                            onChange={(e) => setSplitCash(e.target.value)}
+                            data-testid="pos-split-cash"
+                            placeholder="0"
+                            className="w-full h-8 px-2 rounded-lg border border-zinc-200 text-xs font-mono text-zinc-900"
+                          />
+                        </div>
+                        <div className="space-y-0.5">
+                          <label className="text-[10px] font-semibold text-zinc-600">
+                            {SPLIT_PAYMENT_METHOD_LABELS.upi_qr} (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={splitUpi}
+                            onChange={(e) => setSplitUpi(e.target.value)}
+                            data-testid="pos-split-upi"
+                            placeholder="0"
+                            className="w-full h-8 px-2 rounded-lg border border-zinc-200 text-xs font-mono text-zinc-900"
+                          />
+                        </div>
+                        <div className="space-y-0.5">
+                          <label className="text-[10px] font-semibold text-zinc-600">
+                            {SPLIT_PAYMENT_METHOD_LABELS.card} (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={splitCard}
+                            onChange={(e) => setSplitCard(e.target.value)}
+                            data-testid="pos-split-card"
+                            placeholder="0"
+                            className="w-full h-8 px-2 rounded-lg border border-zinc-200 text-xs font-mono text-zinc-900"
+                          />
+                        </div>
+                      </div>
+                      <div
+                        className={`text-[11px] font-mono font-semibold flex justify-between ${
+                          balanced ? 'text-emerald-700' : 'text-amber-800'
+                        }`}
+                      >
+                        <span>
+                          {balanced
+                            ? 'Split balanced ✓'
+                            : remainingPaise > 0
+                              ? `Remaining: ${formatINR(fromPaise(remainingPaise))}`
+                              : `Over by: ${formatINR(fromPaise(Math.abs(remainingPaise)))}`}
+                        </span>
+                        <span>Bill: {formatINR(bill.grandTotal)}</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
 
             <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 text-xs cursor-pointer">
               <span className="font-medium text-zinc-800 inline-flex items-center gap-1.5">
@@ -697,8 +1177,16 @@ export function CounterPosTab({
             </div>
             <div className="flex justify-between">
               <span>Delivery Fee</span>
-              <span>{formatINR(bill.deliveryFee)}</span>
+              <span className={deliveryWaivedByThreshold ? 'text-emerald-700 font-semibold' : undefined}>
+                {deliveryWaivedByThreshold ? 'FREE' : formatINR(bill.deliveryFee)}
+              </span>
             </div>
+            {(bill.serviceChargeAmount ?? 0) > 0 && (
+              <div className="flex justify-between" data-testid="pos-service-charge">
+                <span>Service Charge ({bill.serviceChargePercent}%)</span>
+                <span>{formatINR(bill.serviceChargeAmount ?? 0)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span>CGST @ {gstSplit.cgstPercent}%</span>
               <span>{formatINR(gstSplit.cgstAmount)}</span>

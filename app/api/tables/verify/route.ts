@@ -1,32 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { sanitizeTableToken, sanitizeText } from '@/src/lib/security';
-
-function readServerSupabaseConfig(): { url: string; anonKey: string } | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    ''
-  ).trim();
-  const anonKey = (
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    ''
-  ).trim();
-  if (!url || !anonKey || anonKey.length < 20) return null;
-  try {
-    new URL(url);
-    return { url, anonKey };
-  } catch {
-    return null;
-  }
-}
+import {
+  resolveActiveTableByToken,
+  sanitizeTableToken,
+  sanitizeText,
+} from '@/src/lib/security';
+import { readServerSupabaseConfig } from '@/src/lib/supabase';
+import { assertTenantFeatureEnabled } from '@/src/lib/featureGuard';
+import { createSeedData } from '@/src/data/seed';
 
 export async function GET(req: NextRequest) {
   const restaurantId = sanitizeText(req.nextUrl.searchParams.get('restaurantId'), 80);
   const qrToken = sanitizeTableToken(req.nextUrl.searchParams.get('t'));
 
-  if (!restaurantId || !qrToken || qrToken.length < 12) {
+  if (!restaurantId) {
+    return NextResponse.json(
+      { valid: false, error: 'Missing restaurantId.' },
+      { status: 400 }
+    );
+  }
+
+  // Strictly enforce channel_qr_dinein FIRST — never leak table numbers, labels, or tokens when OFF.
+  const featureGate = await assertTenantFeatureEnabled(restaurantId, 'channel_qr_dinein');
+  if (!featureGate.allowed) {
+    return featureGate.response;
+  }
+
+  if (!qrToken || qrToken.length < 12) {
     return NextResponse.json(
       { valid: false, error: 'Invalid or expired table QR. Please scan the QR code on your table.' },
       { status: 400 }
@@ -35,7 +35,37 @@ export async function GET(req: NextRequest) {
 
   const supabaseConfig = readServerSupabaseConfig();
   if (!supabaseConfig) {
-    return NextResponse.json({ mode: 'local', valid: null }, { status: 200 });
+    const seed = createSeedData();
+    const restaurant = seed.restaurants.find((r) => r.id === restaurantId && r.isActive);
+    const table = resolveActiveTableByToken({
+      tables: seed.tables,
+      restaurantId,
+      tableToken: qrToken,
+    });
+    if (!restaurant || !table) {
+      return NextResponse.json(
+        {
+          mode: 'local',
+          valid: null,
+          error: 'Invalid or expired table QR. Please scan the QR code on your table.',
+        },
+        { status: 200 }
+      );
+    }
+    return NextResponse.json(
+      {
+        mode: 'local',
+        valid: true,
+        table: {
+          id: table.id,
+          restaurantId: table.restaurantId,
+          tableNumber: table.tableNumber,
+          isActive: Boolean(table.isActive),
+          requireDineInPin: Boolean(restaurant.requireDineInPin),
+        },
+      },
+      { status: 200 }
+    );
   }
 
   const supabase = createClient(supabaseConfig.url, supabaseConfig.anonKey, {

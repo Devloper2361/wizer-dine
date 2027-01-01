@@ -16,6 +16,11 @@ import {
   MessageCircle,
   Star,
   Check,
+  Bike,
+  Navigation,
+  MapPin,
+  CreditCard,
+  SplitSquareHorizontal,
 } from 'lucide-react';
 import {
   ORDER_NEXT_ACTION,
@@ -28,22 +33,47 @@ import {
   formatOrderTime,
   formatOrderType,
 } from '@/src/lib/billing';
+import { formatScheduledSlotLabel } from '@/src/lib/pickupSlots';
 import { formatCustomizationSummary } from '@/src/lib/growth';
 import { playOrderNotificationChime } from '@/src/lib/supabase';
 import { FoodTypeBadge } from '@/src/components/shared/FoodIndicators';
 import { KotPrintModal } from '@/src/components/owner/KotPrintModal';
 import { ThermalBillModal } from '@/src/components/owner/ThermalBillModal';
 import { WhatsAppEBillButton } from '@/src/components/owner/WhatsAppEBillButton';
-import type { Order, OrderStatus, PaymentStatus, Restaurant } from '@/src/types';
+import {
+  DEFAULT_RESTAURANT_COORDS,
+  deriveDefaultDestinationCoords,
+  interpolateRoutePoint,
+  type OrderTrackingPatch,
+} from '@/src/lib/orderTracking';
+import {
+  SPLIT_PAYMENT_METHOD_LABELS,
+  formatSplitSummaryBadge,
+} from '@/src/lib/paymentSplits';
+import type {
+  Order,
+  OrderStatus,
+  PaymentStatus,
+  Restaurant,
+  SplitPaymentMethod,
+} from '@/src/types';
 
 interface LiveOrdersProps {
   restaurant: Restaurant;
   orders: Order[];
   cloudMode?: boolean;
   soundEnabled?: boolean;
+  orderLiveTrackingEnabled?: boolean;
+  paymentsSplitEnabled?: boolean;
   onToggleSound?: () => void;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  onUpdateOrderTracking?: (orderId: string, patch: OrderTrackingPatch) => Promise<void> | void;
   onUpdateOrderPaymentStatus: (orderId: string, paymentStatus: PaymentStatus) => void;
+  onPayOrderSplit?: (
+    order: Order,
+    splitId: string,
+    paymentMethod: SplitPaymentMethod
+  ) => Promise<void> | void;
   onMarkEBillSent?: (orderId: string, customerPhone?: string) => void;
 }
 
@@ -52,6 +82,7 @@ const STATUS_BADGE_CLASSES: Record<OrderStatus, string> = {
   accepted: 'border-sky-200/80 bg-sky-50 text-sky-800',
   preparing: 'border-orange-200/80 bg-orange-50 text-orange-800',
   ready: 'border-emerald-200/80 bg-emerald-50 text-emerald-800',
+  out_for_delivery: 'border-indigo-200/80 bg-indigo-50 text-indigo-800',
   delivered: 'border-zinc-200/80 bg-zinc-100 text-zinc-700',
   cancelled: 'border-rose-200/80 bg-rose-50 text-rose-700',
 };
@@ -69,14 +100,103 @@ export function LiveOrders({
   orders,
   cloudMode = false,
   soundEnabled = true,
+  orderLiveTrackingEnabled = true,
+  paymentsSplitEnabled = true,
   onToggleSound,
   onUpdateOrderStatus,
+  onUpdateOrderTracking,
   onUpdateOrderPaymentStatus,
+  onPayOrderSplit,
   onMarkEBillSent,
 }: LiveOrdersProps) {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [kotOrder, setKotOrder] = useState<Order | null>(null);
   const [billOrder, setBillOrder] = useState<Order | null>(null);
+  const [busySplitKey, setBusySplitKey] = useState<string | null>(null);
+  const [riderDrafts, setRiderDrafts] = useState<
+    Record<string, { name: string; phone: string }>
+  >({});
+  const [busyTrackingId, setBusyTrackingId] = useState<string | null>(null);
+
+  const getRiderDraft = (order: Order) =>
+    riderDrafts[order.id] ?? {
+      name: order.riderName ?? '',
+      phone: order.riderPhone ?? '',
+    };
+
+  const setRiderDraftField = (
+    order: Order,
+    field: 'name' | 'phone',
+    value: string
+  ) => {
+    const current = getRiderDraft(order);
+    setRiderDrafts((prev) => ({
+      ...prev,
+      [order.id]: { ...current, [field]: value },
+    }));
+  };
+
+  const handleDispatchRider = async (order: Order) => {
+    if (!onUpdateOrderTracking || busyTrackingId === order.id) return;
+    const draft = getRiderDraft(order);
+    const originLat = restaurant.latitude ?? DEFAULT_RESTAURANT_COORDS.latitude;
+    const originLng = restaurant.longitude ?? DEFAULT_RESTAURANT_COORDS.longitude;
+    const fallbackDest = deriveDefaultDestinationCoords(restaurant, order.id);
+    const destLat = order.deliveryLat ?? fallbackDest.lat;
+    const destLng = order.deliveryLng ?? fallbackDest.lng;
+    const startPoint = interpolateRoutePoint(
+      { lat: originLat, lng: originLng },
+      { lat: destLat, lng: destLng },
+      order.riderLat !== null && order.riderLat !== undefined ? 0.1 : 0.05
+    );
+    setBusyTrackingId(order.id);
+    try {
+      await onUpdateOrderTracking(order.id, {
+        riderName: draft.name.trim() || 'Delivery Partner',
+        riderPhone: draft.phone.trim(),
+        riderLat: order.riderLat ?? startPoint.lat,
+        riderLng: order.riderLng ?? startPoint.lng,
+        riderHeading: startPoint.heading,
+        deliveryLat: destLat,
+        deliveryLng: destLng,
+        status: 'out_for_delivery',
+        trackingNote: draft.name.trim()
+          ? `Dispatched with ${draft.name.trim()}`
+          : 'Rider dispatched for delivery',
+      });
+    } finally {
+      setBusyTrackingId(null);
+    }
+  };
+
+  const handleSimulateRiderMove = async (order: Order) => {
+    if (!onUpdateOrderTracking || busyTrackingId === order.id) return;
+    const originLat = restaurant.latitude ?? DEFAULT_RESTAURANT_COORDS.latitude;
+    const originLng = restaurant.longitude ?? DEFAULT_RESTAURANT_COORDS.longitude;
+    const fallbackDest = deriveDefaultDestinationCoords(restaurant, order.id);
+    const destLat = order.deliveryLat ?? fallbackDest.lat;
+    const destLng = order.deliveryLng ?? fallbackDest.lng;
+    const currentLat = order.riderLat ?? originLat;
+    const currentLng = order.riderLng ?? originLng;
+    const nextPoint = interpolateRoutePoint(
+      { lat: currentLat, lng: currentLng },
+      { lat: destLat, lng: destLng },
+      0.2
+    );
+    setBusyTrackingId(order.id);
+    try {
+      await onUpdateOrderTracking(order.id, {
+        riderLat: nextPoint.lat,
+        riderLng: nextPoint.lng,
+        riderHeading: nextPoint.heading,
+        deliveryLat: destLat,
+        deliveryLng: destLng,
+        trackingNote: 'Live GPS ping updated',
+      });
+    } finally {
+      setBusyTrackingId(null);
+    }
+  };
 
   const counts = useMemo(() => {
     const verifyPayment = orders.filter(
@@ -84,7 +204,7 @@ export function LiveOrders({
     ).length;
     const pending = orders.filter((o) => o.status === 'pending').length;
     const active = orders.filter((o) =>
-      ['accepted', 'preparing', 'ready'].includes(o.status)
+      ['accepted', 'preparing', 'ready', 'out_for_delivery'].includes(o.status)
     ).length;
     const completed = orders.filter((o) =>
       ['delivered', 'cancelled'].includes(o.status)
@@ -105,7 +225,7 @@ export function LiveOrders({
         return sorted.filter((o) => o.status === 'pending');
       case 'active':
         return sorted.filter((o) =>
-          ['accepted', 'preparing', 'ready'].includes(o.status)
+          ['accepted', 'preparing', 'ready', 'out_for_delivery'].includes(o.status)
         );
       case 'completed':
         return sorted.filter((o) =>
@@ -288,6 +408,25 @@ export function LiveOrders({
                           </span>
                         </>
                       )}
+                      {order.orderType === 'pickup' && order.pickupCode && (
+                        <>
+                          <span aria-hidden="true" className="text-zinc-300">·</span>
+                          <span
+                            data-testid={`order-pickup-code-${order.id}`}
+                            className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200/80 font-mono text-[10px] font-bold text-sky-900 tabular-nums"
+                          >
+                            {order.pickupCode}
+                          </span>
+                        </>
+                      )}
+                      {order.orderType === 'pickup' && order.isScheduled && order.scheduledFor && (
+                        <span
+                          data-testid={`order-preorder-badge-${order.id}`}
+                          className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200/80 text-[10px] font-bold text-indigo-800"
+                        >
+                          PRE-ORDER · {formatScheduledSlotLabel(order.scheduledFor)}
+                        </span>
+                      )}
                       <span aria-hidden="true" className="text-zinc-300">·</span>
                       <span className="tabular-nums">
                         {formatOrderDate(order.createdAt)} {formatOrderTime(order.createdAt)}
@@ -316,12 +455,23 @@ export function LiveOrders({
                   <div className="flex items-center gap-2 min-w-0 flex-wrap">
                     {order.paymentMethod === 'upi_qr' ? (
                       <QrCode className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
+                    ) : order.paymentMethod === 'card' ? (
+                      <CreditCard className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
                     ) : (
                       <Banknote className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
                     )}
                     <span className="font-semibold text-zinc-800">
                       {PAYMENT_METHOD_LABELS[order.paymentMethod]}
                     </span>
+                    {order.paymentSplits && order.paymentSplits.length > 0 && (
+                      <span
+                        data-testid={`split-badge-${order.id}`}
+                        className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-900 text-[10px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <SplitSquareHorizontal className="w-3 h-3" />
+                        {formatSplitSummaryBadge(order.paymentSplits)}
+                      </span>
+                    )}
                     {order.upiRef && (
                       <>
                         <span aria-hidden="true" className="text-zinc-300">
@@ -347,6 +497,75 @@ export function LiveOrders({
                   )}
                 </div>
 
+                {/* Split Shares Breakdown (read-only if paymentsSplitEnabled is OFF) */}
+                {order.paymentSplits && order.paymentSplits.length > 0 && (
+                  <div
+                    data-testid={`split-shares-panel-${order.id}`}
+                    className="px-5 py-2.5 border-b border-zinc-100 bg-indigo-50/30 space-y-1.5"
+                  >
+                    {order.paymentSplits.map((split) => {
+                      const isSplitBusy = busySplitKey === `${order.id}:${split.id}`;
+                      return (
+                        <div
+                          key={split.id}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                split.status === 'paid'
+                                  ? 'bg-emerald-500'
+                                  : 'bg-amber-500'
+                              }`}
+                            />
+                            <span className="font-semibold text-zinc-800 truncate">
+                              {split.label}
+                            </span>
+                            <span className="text-zinc-500">
+                              {SPLIT_PAYMENT_METHOD_LABELS[split.paymentMethod]}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                              {formatINR(split.amount)}
+                            </span>
+                            {split.status === 'paid' ? (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold uppercase">
+                                Paid
+                              </span>
+                            ) : paymentsSplitEnabled && onPayOrderSplit ? (
+                              <button
+                                type="button"
+                                disabled={isSplitBusy}
+                                data-testid={`mark-split-paid-${split.id}`}
+                                onClick={async () => {
+                                  setBusySplitKey(`${order.id}:${split.id}`);
+                                  try {
+                                    await onPayOrderSplit(
+                                      order,
+                                      split.id,
+                                      split.paymentMethod
+                                    );
+                                  } finally {
+                                    setBusySplitKey(null);
+                                  }
+                                }}
+                                className="h-6 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold transition-colors disabled:opacity-50"
+                              >
+                                {isSplitBusy ? 'Saving...' : 'Mark Paid'}
+                              </button>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold uppercase">
+                                Pending
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Customer Info + KOT, Bill & WhatsApp Quick Actions */}
                 <div className="px-5 py-3 border-b border-zinc-100 flex flex-col gap-2.5 text-xs">
                   <div className="min-w-0">
@@ -358,11 +577,32 @@ export function LiveOrders({
                         </span>
                       ) : null}
                     </div>
-                    {order.orderType === 'delivery' && order.deliveryAddress && (
-                      <p className="text-zinc-500 mt-0.5 line-clamp-1">
-                        {order.deliveryAddress}
-                      </p>
-                    )}
+                    {order.orderType === 'delivery' &&
+                      (order.deliveryAddress ||
+                        order.deliveryLandmark ||
+                        order.deliveryPincode ||
+                        order.deliveryInstructions) && (
+                        <div className="text-zinc-500 mt-0.5 space-y-0.5">
+                          {order.deliveryAddress && (
+                            <p className="line-clamp-2">{order.deliveryAddress}</p>
+                          )}
+                          {(order.deliveryLandmark || order.deliveryPincode) && (
+                            <p className="text-[11px] text-zinc-600 flex flex-wrap gap-x-2">
+                              {order.deliveryLandmark && (
+                                <span>Landmark: {order.deliveryLandmark}</span>
+                              )}
+                              {order.deliveryPincode && (
+                                <span className="font-mono">PIN: {order.deliveryPincode}</span>
+                              )}
+                            </p>
+                          )}
+                          {order.deliveryInstructions && (
+                            <p className="text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200/70 rounded px-1.5 py-0.5 inline-block">
+                              Note: {order.deliveryInstructions}
+                            </p>
+                          )}
+                        </div>
+                      )}
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
@@ -468,6 +708,79 @@ export function LiveOrders({
                     ) : null}
                   </div>
                 </div>
+
+                {/* Dispatch & Live GPS Strip (Active Delivery Orders) */}
+                {order.orderType === 'delivery' &&
+                  !['delivered', 'cancelled'].includes(order.status) && (
+                    orderLiveTrackingEnabled ? (
+                      <div
+                        data-testid={`dispatch-gps-panel-${order.id}`}
+                        className="px-5 py-3 border-t border-indigo-100 bg-indigo-50/40 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-indigo-950 inline-flex items-center gap-1.5">
+                            <Bike className="w-3.5 h-3.5 text-indigo-600" />
+                            Dispatch & Live GPS
+                          </span>
+                          {order.etaMinutes !== null && order.etaMinutes !== undefined ? (
+                            <span className="font-mono font-semibold text-indigo-700 tabular-nums">
+                              ETA ~{order.etaMinutes} min
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            maxLength={80}
+                            value={getRiderDraft(order).name}
+                            onChange={(e) => setRiderDraftField(order, 'name', e.target.value)}
+                            placeholder="Rider name"
+                            aria-label={`Rider name for ${order.id}`}
+                            className="h-8 px-2.5 rounded-lg border border-indigo-200/80 bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          />
+                          <input
+                            type="tel"
+                            maxLength={20}
+                            value={getRiderDraft(order).phone}
+                            onChange={(e) => setRiderDraftField(order, 'phone', e.target.value)}
+                            placeholder="Rider phone"
+                            aria-label={`Rider phone for ${order.id}`}
+                            className="h-8 px-2.5 rounded-lg border border-indigo-200/80 bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 font-mono"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyTrackingId === order.id || !onUpdateOrderTracking}
+                            onClick={() => void handleDispatchRider(order)}
+                            data-testid={`dispatch-rider-${order.id}`}
+                            className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                          >
+                            <MapPin className="w-3 h-3" />
+                            {order.status === 'out_for_delivery' ? 'Update Rider' : 'Dispatch Rider'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyTrackingId === order.id || !onUpdateOrderTracking}
+                            onClick={() => void handleSimulateRiderMove(order)}
+                            data-testid={`simulate-move-${order.id}`}
+                            className="h-8 px-3 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                          >
+                            <Navigation className="w-3 h-3" />
+                            Simulate Rider Move (+20%)
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        data-testid={`tracking-disabled-banner-${order.id}`}
+                        className="px-5 py-2 border-t border-zinc-100 bg-zinc-50 text-[11px] text-zinc-500 flex items-center gap-1.5"
+                      >
+                        <Bike className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        <span>Live GPS tracking is disabled for this plan. Past rider history is preserved.</span>
+                      </div>
+                    )
+                  )}
 
                 {/* Tablet-friendly Status Actions */}
                 <div className="px-5 py-3.5 border-t border-zinc-100 flex items-center justify-between gap-2 bg-zinc-50/40">

@@ -72,7 +72,9 @@ test('calculateBill applies delivery fee only for delivery orders', () => {
     orderType: 'dine_in',
   });
   assert.equal(dineIn.deliveryFee, 0);
-  assert.equal(dineIn.grandTotal, 546);
+  assert.equal(dineIn.packagingFee, 0);
+  assert.equal(dineIn.gstAmount, 25); // 5% of 500
+  assert.equal(dineIn.grandTotal, 525);
 });
 
 test('calculateBill rounds GST and total to 2 decimal places', () => {
@@ -218,6 +220,8 @@ test('normalizePaymentModes always keeps at least one payment mode active', () =
   assert.deepEqual(normalizePaymentModes(undefined), {
     upi_qr: true,
     pay_at_counter: true,
+    card: true,
+    cod: true,
   });
   assert.deepEqual(normalizePaymentModes({ upi_qr: false, pay_at_counter: false }), {
     upi_qr: false,

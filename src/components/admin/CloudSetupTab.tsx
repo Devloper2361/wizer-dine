@@ -15,7 +15,8 @@ import {
 import { getSupabaseConfigInfo } from '@/src/lib/supabase';
 import { SUPABASE_SCHEMA_SQL } from '@/src/lib/supabaseSchema';
 
-const ENV_SNIPPET = `NEXT_PUBLIC_SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"
+const ENV_SNIPPET = `NEXT_PUBLIC_USE_SUPABASE="true"
+NEXT_PUBLIC_SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"
 NEXT_PUBLIC_SUPABASE_ANON_KEY="YOUR_SUPABASE_ANON_KEY"`;
 
 export function CloudSetupTab() {
@@ -84,7 +85,7 @@ export function CloudSetupTab() {
               <h2 className="text-base font-bold text-slate-900">
                 {config.configured
                   ? 'Connected to Supabase Cloud'
-                  : 'Running in Demo Mode (Local Storage)'}
+                  : 'Running in Local Prototype Mode (Default)'}
               </h2>
               <span
                 data-testid="cloud-setup-status-badge"
@@ -94,13 +95,13 @@ export function CloudSetupTab() {
                     : 'border-amber-200 bg-amber-50 text-amber-800'
                 }`}
               >
-                {config.configured ? 'Live Cloud' : 'Demo Mode'}
+                {config.configured ? 'Live Cloud' : 'Local Prototype'}
               </span>
             </div>
             <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
               {config.configured
                 ? `Connected to ${config.urlHost}. Multi-tenant RLS, Supabase Storage uploads, Auth gating, and Realtime order alerts are active.`
-                : 'No Supabase environment variables were detected, so ThaliDesk automatically uses localStorage with pre-seeded Indian demo restaurants. Add your Supabase URL and Anon Key below to switch to Live Cloud mode.'}
+                : 'Live cloud sync is opt-in (NEXT_PUBLIC_USE_SUPABASE="true"), so ThaliDesk runs 100% locally with pre-seeded Indian demo restaurants and localStorage persistence. Set the opt-in flag and Supabase credentials below whenever you are ready to connect Live Cloud.'}
             </p>
           </div>
         </div>
@@ -237,7 +238,19 @@ export function CloudSetupTab() {
             {ENV_SNIPPET}
           </pre>
 
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+              <div className="font-mono text-[11px] text-slate-700 truncate">
+                NEXT_PUBLIC_USE_SUPABASE
+              </div>
+              <div
+                className={`text-[11px] font-semibold mt-1 ${
+                  config.optInEnabled ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              >
+                {config.optInEnabled ? 'Enabled ("true")' : 'Disabled (Local default)'}
+              </div>
+            </div>
             <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
               <div className="font-mono text-[11px] text-slate-700 truncate">
                 NEXT_PUBLIC_SUPABASE_URL

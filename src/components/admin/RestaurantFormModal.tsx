@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { X, QrCode, Banknote, Printer } from 'lucide-react';
+import { X, QrCode, Banknote, Printer, Globe, Info } from 'lucide-react';
 import {
   DEFAULT_RECEIPT_FOOTER_NOTE,
   isValidFssaiNumber,
@@ -12,6 +12,12 @@ import {
   normalizeReceiptPaperSize,
   sanitizeSlug,
 } from '@/src/lib/billing';
+import {
+  CUSTOM_DOMAIN_CNAME_TARGET,
+  DEFAULT_PRIMARY_BASE_DOMAIN,
+  validateCustomDomain,
+  validateSubdomain,
+} from '@/src/lib/tenantRouting';
 import { ImageUploadField } from '@/src/components/shared/FoodIndicators';
 import type {
   CreateRestaurantInput,
@@ -33,6 +39,8 @@ interface RestaurantFormModalProps {
   open: boolean;
   editingRestaurant: Restaurant | null;
   existingSlugs: string[];
+  existingSubdomains?: string[];
+  existingCustomDomains?: string[];
   onClose: () => void;
   onSubmit: (values: CreateRestaurantInput, editingId?: string) => void;
   onUploadAsset?: (
@@ -47,6 +55,8 @@ export function RestaurantFormModal({
   open,
   editingRestaurant,
   existingSlugs,
+  existingSubdomains = [],
+  existingCustomDomains = [],
   onClose,
   onSubmit,
   onUploadAsset,
@@ -58,6 +68,8 @@ export function RestaurantFormModal({
       key={editingRestaurant?.id || 'create-new'}
       editingRestaurant={editingRestaurant}
       existingSlugs={existingSlugs}
+      existingSubdomains={existingSubdomains}
+      existingCustomDomains={existingCustomDomains}
       onClose={onClose}
       onSubmit={onSubmit}
       onUploadAsset={onUploadAsset}
@@ -69,6 +81,8 @@ export function RestaurantFormModal({
 function RestaurantFormModalInner({
   editingRestaurant,
   existingSlugs,
+  existingSubdomains = [],
+  existingCustomDomains = [],
   onClose,
   onSubmit,
   onUploadAsset,
@@ -77,6 +91,8 @@ function RestaurantFormModalInner({
   const [name, setName] = useState(editingRestaurant?.name ?? '');
   const [slug, setSlug] = useState(editingRestaurant?.slug ?? '');
   const [slugEdited, setSlugEdited] = useState(Boolean(editingRestaurant));
+  const [subdomain, setSubdomain] = useState(editingRestaurant?.subdomain ?? '');
+  const [customDomain, setCustomDomain] = useState(editingRestaurant?.customDomain ?? '');
   const [tagline, setTagline] = useState(editingRestaurant?.tagline ?? '');
   const [primaryColor, setPrimaryColor] = useState(
     editingRestaurant?.primaryColor ?? '#C2410C'
@@ -154,6 +170,46 @@ function RestaurantFormModalInner({
       setError(`The slug "/r/${cleanSlug}" is already taken by another restaurant.`);
       return;
     }
+
+    const subCheck = validateSubdomain(subdomain);
+    if (!subCheck.valid) {
+      setError(subCheck.error || 'Enter a valid subdomain.');
+      return;
+    }
+    const cleanSubdomain = subCheck.normalized;
+    if (cleanSubdomain) {
+      const currentSub = (editingRestaurant?.subdomain ?? '').trim().toLowerCase();
+      const dupSub = existingSubdomains.some(
+        (s) => s.trim().toLowerCase() === cleanSubdomain && s.trim().toLowerCase() !== currentSub
+      );
+      if (dupSub) {
+        setError(
+          `The subdomain "${cleanSubdomain}.${DEFAULT_PRIMARY_BASE_DOMAIN}" is already assigned to another restaurant.`
+        );
+        return;
+      }
+    }
+
+    const domCheck = validateCustomDomain(customDomain);
+    if (!domCheck.valid) {
+      setError(domCheck.error || 'Enter a valid custom domain hostname.');
+      return;
+    }
+    const cleanCustomDomain = domCheck.normalized;
+    if (cleanCustomDomain) {
+      const currentDom = (editingRestaurant?.customDomain ?? '').trim().toLowerCase();
+      const dupDom = existingCustomDomains.some(
+        (d) =>
+          d.trim().toLowerCase() === cleanCustomDomain && d.trim().toLowerCase() !== currentDom
+      );
+      if (dupDom) {
+        setError(
+          `The custom domain "${cleanCustomDomain}" is already assigned to another restaurant.`
+        );
+        return;
+      }
+    }
+
     if (!isValidHexColor(primaryColor)) {
       setError('Brand color must be a valid 6-digit hex code (e.g. #C2410C).');
       return;
@@ -204,6 +260,8 @@ function RestaurantFormModalInner({
       {
         name: trimmedName,
         slug: cleanSlug,
+        subdomain: cleanSubdomain,
+        customDomain: cleanCustomDomain,
         tagline: tagline.trim(),
         logoUrl: logoUrl.trim(),
         bannerUrl: bannerUrl.trim(),
@@ -304,6 +362,92 @@ function RestaurantFormModalInner({
                   className="flex-1 px-2.5 h-full text-xs font-mono text-slate-900 bg-white focus:outline-none min-w-0"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Subdomain & Custom Domain Routing */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <Globe className="w-4 h-4 text-slate-600" />
+              <div>
+                <h3 className="text-xs font-semibold text-slate-900">
+                  Subdomain &amp; Custom Domain Routing
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Optional branded hostnames that route directly to this restaurant storefront.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="rest-subdomain" className="block text-xs font-medium text-slate-700">
+                  Subdomain (Optional)
+                </label>
+                <div className="flex items-center h-9 rounded-lg border border-slate-200 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-slate-900/10 focus-within:border-slate-400">
+                  <input
+                    id="rest-subdomain"
+                    type="text"
+                    value={subdomain}
+                    onChange={(e) => setSubdomain(e.target.value.toLowerCase().replace(/\s+/g, ''))}
+                    placeholder="spice-route"
+                    className="flex-1 px-2.5 h-full text-xs font-mono text-slate-900 bg-white focus:outline-none min-w-0"
+                  />
+                  <span className="px-2 bg-slate-50 border-l border-slate-200 text-[11px] font-mono text-slate-500 h-full inline-flex items-center shrink-0">
+                    .{DEFAULT_PRIMARY_BASE_DOMAIN}
+                  </span>
+                </div>
+                {subdomain.trim() ? (
+                  (() => {
+                    const check = validateSubdomain(subdomain);
+                    return check.valid ? (
+                      <p className="text-[11px] text-emerald-700 font-mono truncate">
+                        Preview: https://{check.normalized}.{DEFAULT_PRIMARY_BASE_DOMAIN}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-red-600">{check.error}</p>
+                    );
+                  })()
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Path routing (/r/{slug || 'slug'}) stays active always.
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="rest-custom-domain" className="block text-xs font-medium text-slate-700">
+                  Custom Domain (Optional)
+                </label>
+                <input
+                  id="rest-custom-domain"
+                  type="text"
+                  value={customDomain}
+                  onChange={(e) => setCustomDomain(e.target.value.toLowerCase().trim())}
+                  placeholder="order.spiceroute.in"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
+                />
+                {customDomain.trim() && !validateCustomDomain(customDomain).valid ? (
+                  <p className="text-[11px] text-red-600">
+                    {validateCustomDomain(customDomain).error}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Hostname only (no https:// or trailing path).
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2 rounded-lg border border-blue-200/70 bg-blue-50/70 px-3 py-2 text-[11px] text-blue-900">
+              <Info className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                DNS setup: Point a CNAME record to{' '}
+                <code className="font-mono font-semibold bg-white/80 px-1.5 py-0.5 rounded border border-blue-200/60">
+                  {CUSTOM_DOMAIN_CNAME_TARGET}
+                </code>{' '}
+                at your domain registrar to activate a custom domain.
+              </p>
             </div>
           </div>
 
