@@ -37,6 +37,7 @@ import type {
   PlanTier,
   PlatformData,
   PortalView,
+  ReconciledReorderItem,
   Restaurant,
   StaffMembership,
   SuperAdminAuditLog,
@@ -491,6 +492,30 @@ export function PlatformApp({
     [data, activeRestaurant]
   );
 
+  const scopedCustomerFavorites = useMemo(
+    () =>
+      data && activeRestaurant
+        ? filterByRestaurant(data.customerFavorites ?? [], activeRestaurant.id)
+        : [],
+    [data, activeRestaurant]
+  );
+
+  const scopedLoyaltyTransactions = useMemo(
+    () =>
+      data && activeRestaurant
+        ? filterByRestaurant(data.loyaltyTransactions ?? [], activeRestaurant.id)
+        : [],
+    [data, activeRestaurant]
+  );
+
+  const scopedCustomerReferrals = useMemo(
+    () =>
+      data && activeRestaurant
+        ? filterByRestaurant(data.customerReferrals ?? [], activeRestaurant.id)
+        : [],
+    [data, activeRestaurant]
+  );
+
   const scopedTables = useMemo(
     () =>
       data && activeRestaurant
@@ -565,6 +590,41 @@ export function PlatformApp({
     if (!data || !activeRestaurant) return true;
     return resolveEffectiveFeature(
       'payments_split',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activeQuickReorderEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'customer_quick_reorder',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const loyaltyFeatureState = useMemo(() => {
+    if (!data || !activeRestaurant) {
+      return { effective: true, blockedByCrm: false };
+    }
+    const resolved = resolveEffectiveFeature(
+      'loyalty_wallet',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    );
+    return {
+      effective: resolved.effective,
+      blockedByCrm: Boolean(resolved.blockedBy?.includes('crm_customer_db')),
+    };
+  }, [data, activeRestaurant]);
+  const activeLoyaltyWalletEnabled = loyaltyFeatureState.effective;
+  const activeLoyaltyBlockedByCrm = loyaltyFeatureState.blockedByCrm;
+
+  const activeCouponsAutoDiscountsEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'coupons_auto_discounts',
       activeRestaurant.planTier,
       overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
     ).effective;
@@ -905,13 +965,47 @@ export function PlatformApp({
 
   const handleCreateCoupon = (input: {
     code: string;
+    title?: string;
+    description?: string;
     discountType: CouponDiscountType;
     value: number;
+    maxDiscount?: number;
     minOrderAmount: number;
+    isAutoApply?: boolean;
+    isHappyHour?: boolean;
+    happyHourStart?: string;
+    happyHourEnd?: string;
+    activeDays?: number[];
+    applicableOrderTypes?: OrderType[];
+    usageLimit?: number;
+    startsAt?: string | null;
+    expiresAt?: string | null;
+    priority?: number;
     isActive: boolean;
   }) => {
     if (!activeRestaurant) return;
     void runMutation(async () => {
+      if (activeCouponsAutoDiscountsEnabled) {
+        try {
+          const serverCoupon = await dataService.createOwnerCoupon(
+            activeRestaurant.id,
+            input
+          );
+          const nextData: PlatformData = {
+            ...data,
+            coupons: [
+              serverCoupon,
+              ...(data.coupons ?? []).filter((c) => c.id !== serverCoupon.id),
+            ],
+          };
+          dataService.savePlatformData(nextData);
+          setData(nextData);
+          showToast(`Offer "${serverCoupon.code}" created.`);
+          return;
+        } catch (apiErr) {
+          if (isCloud) throw apiErr;
+        }
+      }
       const next = await dataService.createCouponAsync(data, activeRestaurant.id, input);
       setData(next);
       showToast(`Coupon "${input.code}" created.`);
@@ -1079,6 +1173,21 @@ export function PlatformApp({
     showToast('Previous meal added to cart!');
   };
 
+  const handleApplyReconciledReorder = (reconciledItems: ReconciledReorderItem[]) => {
+    if (!activeRestaurant || reconciledItems.length === 0) return;
+    setCarts(
+      dataService.applyReconciledReorderToCart(
+        carts,
+        activeRestaurant.id,
+        reconciledItems,
+        scopedMenuItems
+      )
+    );
+    showToast(
+      `Added ${reconciledItems.length} ${reconciledItems.length === 1 ? 'dish' : 'dishes'} at today's menu prices.`
+    );
+  };
+
   const handleClearCart = () => {
     if (!activeRestaurant) return;
     setCarts(dataService.clearRestaurantCart(carts, activeRestaurant.id));
@@ -1099,6 +1208,8 @@ export function PlatformApp({
     paymentMethod: PaymentMethod;
     upiRef?: string;
     couponCode?: string;
+    referralCode?: string;
+    referralDiscount?: number;
     loyaltyRedeemed?: number;
     isScheduled?: boolean;
     scheduledFor?: string;
@@ -1108,6 +1219,8 @@ export function PlatformApp({
     }
     const result = await dataService.placeOrderAsync(data, carts, {
       restaurant: activeRestaurant,
+      loyaltyWalletEnabled: activeLoyaltyWalletEnabled,
+      couponsAutoDiscountsEnabled: activeCouponsAutoDiscountsEnabled,
       ...params,
     });
     setData(result.data);
@@ -1128,6 +1241,7 @@ export function PlatformApp({
     }
     const result = await dataService.createDirectOrderAsync(data, {
       restaurant: activeRestaurant,
+      couponsAutoDiscountsEnabled: activeCouponsAutoDiscountsEnabled,
       ...payload,
     });
     setData(result.data);
@@ -1276,6 +1390,13 @@ export function PlatformApp({
                   menuDynamicEnabled={activeMenuDynamicEnabled}
                   orderLiveTrackingEnabled={activeOrderLiveTrackingEnabled}
                   paymentsSplitEnabled={activePaymentsSplitEnabled}
+                  customerQuickReorderEnabled={activeQuickReorderEnabled}
+                  customerFavorites={scopedCustomerFavorites}
+                  loyaltyWalletEnabled={activeLoyaltyWalletEnabled}
+                  loyaltyBlockedByCrm={activeLoyaltyBlockedByCrm}
+                  loyaltyTransactions={scopedLoyaltyTransactions}
+                  customerReferrals={scopedCustomerReferrals}
+                  couponsAutoDiscountsEnabled={activeCouponsAutoDiscountsEnabled}
                   soundEnabled={soundEnabled}
                   onToggleSound={() => setSoundEnabled((prev) => !prev)}
                   onUploadAsset={isCloud ? handleUploadAsset : undefined}
@@ -1334,6 +1455,9 @@ export function PlatformApp({
                 menuDynamicEnabled={activeMenuDynamicEnabled}
                 orderLiveTrackingEnabled={activeOrderLiveTrackingEnabled}
                 paymentsSplitEnabled={activePaymentsSplitEnabled}
+                customerQuickReorderEnabled={activeQuickReorderEnabled}
+                loyaltyWalletEnabled={activeLoyaltyWalletEnabled}
+                couponsAutoDiscountsEnabled={activeCouponsAutoDiscountsEnabled}
                 initialTableToken={
                   initialSlug && activeRestaurant.slug === initialSlug
                     ? initialTableToken
@@ -1353,6 +1477,7 @@ export function PlatformApp({
                 onAddCustomizedCartItem={handleAddCustomizedCartItem}
                 onUpdateCartLineQty={handleUpdateCartLineQty}
                 onReorderItems={handleReorderItems}
+                onApplyReconciledReorder={handleApplyReconciledReorder}
                 onClearCart={handleClearCart}
                 onPlaceOrder={handlePlaceOrder}
                 onSubmitOrderRating={handleSubmitOrderRatingFeedback}

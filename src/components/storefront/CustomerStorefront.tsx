@@ -27,10 +27,30 @@ import {
   Package,
   ShieldAlert,
   Check,
+  Heart,
+  RotateCcw,
+  Wallet,
+  Gift,
+  Copy,
+  Share2,
+  Tag,
 } from 'lucide-react';
+import { dataService } from '@/src/services/dataService';
+import {
+  DEMO_REGULAR_PHONE,
+  normalizeCustomerPhone,
+} from '@/src/lib/customerQuickReorder';
+import {
+  buildWhatsAppReferralShareUrl,
+} from '@/src/lib/loyaltyWallet';
+import {
+  buildOffersOverview,
+  formatHhmm12Hour,
+} from '@/src/lib/couponsEngine';
 import { resolveActiveTableByToken } from '@/src/lib/security';
 import {
   formatINR,
+  formatOrderDate,
   getContrastTextColor,
   hexToRgba,
   isSafeImageUrl,
@@ -64,6 +84,8 @@ import type {
   CartItem,
   Category,
   Coupon,
+  CustomerProfileOrderSummary,
+  CustomerSavedAddress,
   DietaryTag,
   ImpersonationSession,
   MenuItem,
@@ -73,6 +95,7 @@ import type {
   OrderItem,
   OrderType,
   PaymentMethod,
+  ReconciledReorderItem,
   Restaurant,
   RestaurantTable,
 } from '@/src/types';
@@ -110,6 +133,7 @@ interface CustomerStorefrontProps {
   ) => void;
   onUpdateCartLineQty?: (cartKey: string, delta: number) => void;
   onReorderItems?: (items: OrderItem[]) => void;
+  onApplyReconciledReorder?: (items: ReconciledReorderItem[]) => void;
   onClearCart: () => void;
   onPlaceOrder: (params: {
     orderId: string;
@@ -126,6 +150,8 @@ interface CustomerStorefrontProps {
     paymentMethod: PaymentMethod;
     upiRef?: string;
     couponCode?: string;
+    referralCode?: string;
+    referralDiscount?: number;
     loyaltyRedeemed?: number;
     isScheduled?: boolean;
     scheduledFor?: string;
@@ -147,6 +173,9 @@ interface CustomerStorefrontProps {
   menuDynamicEnabled?: boolean;
   orderLiveTrackingEnabled?: boolean;
   paymentsSplitEnabled?: boolean;
+  customerQuickReorderEnabled?: boolean;
+  loyaltyWalletEnabled?: boolean;
+  couponsAutoDiscountsEnabled?: boolean;
 }
 
 const TABLE_TAB_STORAGE_KEY = 'thalidesk_table_tab_v1';
@@ -203,6 +232,9 @@ export function CustomerStorefront({
   menuDynamicEnabled = true,
   orderLiveTrackingEnabled = true,
   paymentsSplitEnabled = true,
+  customerQuickReorderEnabled = true,
+  loyaltyWalletEnabled = true,
+  couponsAutoDiscountsEnabled = true,
   initialTableToken,
   hasLegacyTableParam = false,
   hasTopSwitcher = true,
@@ -212,6 +244,7 @@ export function CustomerStorefront({
   onAddCustomizedCartItem,
   onUpdateCartLineQty,
   onReorderItems,
+  onApplyReconciledReorder,
   onClearCart,
   onPlaceOrder,
   onSubmitOrderRating,
@@ -238,17 +271,299 @@ export function CustomerStorefront({
     table: VerifiedTableContext | null;
   } | null>(null);
 
+  // Module #14: One-Tap Reorder, Saved Multi-Address Book & Favourite Dishes
+  const [quickPhoneInput, setQuickPhoneInput] = useState('');
+  const [linkedPhone, setLinkedPhone] = useState('');
+  const [quickProfileLoading, setQuickProfileLoading] = useState(false);
+  const [quickProfileError, setQuickProfileError] = useState('');
+  const [recentOrders, setRecentOrders] = useState<CustomerProfileOrderSummary[]>([]);
+  const [savedAddresses, setSavedAddresses] = useState<CustomerSavedAddress[]>([]);
+  const [favoriteItemIds, setFavoriteItemIds] = useState<string[]>([]);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [reorderingOrderId, setReorderingOrderId] = useState<string | null>(null);
+  const [reorderNotice, setReorderNotice] = useState<{
+    tone: 'info' | 'warning';
+    text: string;
+  } | null>(null);
+  const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
+  const [phonePromptHighlight, setPhonePromptHighlight] = useState(false);
+  const quickPhoneStorageKey = `thalidesk_quick_phone_${restaurant.id}`;
+
+  // Module #15: Loyalty Wallet, Cashback Points & Referral Credits
+  const [loyaltySummary, setLoyaltySummary] = useState<
+    import('@/src/types').CustomerLoyaltySummary | null
+  >(null);
+  const [loyaltyLoading, setLoyaltyLoading] = useState(false);
+  const [loyaltyError, setLoyaltyError] = useState('');
+  const [loyaltyLedgerOpen, setLoyaltyLedgerOpen] = useState(false);
+  const [referralCopied, setReferralCopied] = useState(false);
+  const [walletPhoneInput, setWalletPhoneInput] = useState('');
+  const [copiedOfferCode, setCopiedOfferCode] = useState<string | null>(null);
+  const [pendingPromoCode, setPendingPromoCode] = useState<string>('');
+
+  const storefrontOffers = useMemo(() => {
+    if (!couponsAutoDiscountsEnabled) {
+      return {
+        activeOffers: [],
+        upcomingHappyHours: [],
+        bestAutoDiscount: null,
+        nextAutoDiscountHint: null,
+      };
+    }
+    return buildOffersOverview({
+      coupons,
+      subtotal: cartItems.reduce((sum, c) => sum + c.price * c.qty, 0),
+    });
+  }, [couponsAutoDiscountsEnabled, coupons, cartItems]);
+
+  const handleCopyOrApplyOffer = (code: string) => {
+    try {
+      navigator.clipboard?.writeText(code);
+    } catch {
+      // Ignore clipboard failures
+    }
+    setCopiedOfferCode(code);
+    setPendingPromoCode(code);
+    window.setTimeout(() => {
+      setCopiedOfferCode((curr) => (curr === code ? null : curr));
+    }, 1800);
+  };
+
+  const loadCustomerLoyaltySummary = React.useCallback(
+    async (rawPhone: string, options?: { silent?: boolean }) => {
+      if (!loyaltyWalletEnabled) return;
+      const normalized = normalizeCustomerPhone(rawPhone);
+      if (!normalized) {
+        if (!options?.silent) {
+          setLoyaltyError('Enter a valid 10-digit Indian mobile number.');
+        }
+        return;
+      }
+      setLoyaltyLoading(true);
+      if (!options?.silent) setLoyaltyError('');
+      try {
+        const summary = await dataService.fetchCustomerLoyaltySummary(
+          restaurant.id,
+          normalized
+        );
+        setLoyaltySummary(summary);
+        setLoyaltyError('');
+        if (!linkedPhone) {
+          setLinkedPhone(summary.phone);
+          setWalletPhoneInput(summary.phone);
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          setLoyaltyError(
+            err instanceof Error ? err.message : 'Could not load loyalty wallet.'
+          );
+        }
+      } finally {
+        setLoyaltyLoading(false);
+      }
+    },
+    [loyaltyWalletEnabled, restaurant.id, linkedPhone]
+  );
+
   useEffect(() => {
+    if (!loyaltyWalletEnabled) return;
+    if (!linkedPhone) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
-        setTableTabMap(readStoredTableTabMap());
+        void loadCustomerLoyaltySummary(linkedPhone, { silent: true });
       }
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loyaltyWalletEnabled, linkedPhone, loadCustomerLoyaltySummary]);
+
+  const handleCopyReferralCode = async (code: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(code);
+      }
+      setReferralCopied(true);
+      setTimeout(() => setReferralCopied(false), 2000);
+    } catch {
+      setReferralCopied(false);
+    }
+  };
+
+  const loadCustomerQuickProfile = React.useCallback(
+    async (rawPhone: string, options?: { silent?: boolean }) => {
+      if (!customerQuickReorderEnabled) return;
+      const normalized = normalizeCustomerPhone(rawPhone);
+      if (!normalized) {
+        if (!options?.silent) {
+          setQuickProfileError('Enter a valid 10-digit Indian mobile number.');
+        }
+        return;
+      }
+      setQuickProfileLoading(true);
+      if (!options?.silent) setQuickProfileError('');
+      try {
+        const profile = await dataService.fetchCustomerQuickProfile(
+          restaurant.id,
+          normalized
+        );
+        setLinkedPhone(profile.phone);
+        setQuickPhoneInput(profile.phone);
+        setRecentOrders(profile.recentOrders);
+        setSavedAddresses(profile.savedAddresses);
+        setFavoriteItemIds(profile.favoriteItemIds);
+        setQuickProfileError('');
+        try {
+          window.localStorage.setItem(quickPhoneStorageKey, profile.phone);
+        } catch {
+          // Ignore storage quota / private mode
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          setQuickProfileError(
+            err instanceof Error
+              ? err.message
+              : 'Could not load your saved profile.'
+          );
+        }
+      } finally {
+        setQuickProfileLoading(false);
+      }
+    },
+    [customerQuickReorderEnabled, restaurant.id, quickPhoneStorageKey]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setTableTabMap(readStoredTableTabMap());
+      if (customerQuickReorderEnabled && typeof window !== 'undefined') {
+        try {
+          const saved = window.localStorage.getItem(quickPhoneStorageKey);
+          if (saved && normalizeCustomerPhone(saved)) {
+            void loadCustomerQuickProfile(saved, { silent: true });
+          } else {
+            setLinkedPhone('');
+            setQuickPhoneInput('');
+            setRecentOrders([]);
+            setSavedAddresses([]);
+            setFavoriteItemIds([]);
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [customerQuickReorderEnabled, quickPhoneStorageKey, loadCustomerQuickProfile]);
+
+  const handleUnlinkQuickPhone = () => {
+    setLinkedPhone('');
+    setQuickPhoneInput('');
+    setRecentOrders([]);
+    setSavedAddresses([]);
+    setFavoriteItemIds([]);
+    setFavoritesOnly(false);
+    setQuickProfileError('');
+    setReorderNotice(null);
+    try {
+      window.localStorage.removeItem(quickPhoneStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleFavoriteDish = async (item: MenuItem) => {
+    if (!customerQuickReorderEnabled) return;
+    if (!linkedPhone) {
+      setPhonePromptHighlight(true);
+      setQuickProfileError('Link your 10-digit mobile number to save favourite dishes.');
+      const inputEl =
+        typeof document !== 'undefined'
+          ? (document.getElementById('quick-phone-input') as HTMLInputElement | null)
+          : null;
+      inputEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      inputEl?.focus();
+      setTimeout(() => setPhonePromptHighlight(false), 1800);
+      return;
+    }
+    setFavoriteBusyId(item.id);
+    try {
+      const res = await dataService.toggleCustomerFavorite(
+        restaurant.id,
+        linkedPhone,
+        item.id
+      );
+      setFavoriteItemIds(res.favoriteItemIds);
+    } catch (err) {
+      setQuickProfileError(
+        err instanceof Error ? err.message : 'Could not update favourite dish.'
+      );
+    } finally {
+      setFavoriteBusyId(null);
+    }
+  };
+
+  const handleQuickReorderOrder = async (order: CustomerProfileOrderSummary) => {
+    if (!customerQuickReorderEnabled || !linkedPhone) return;
+    setReorderingOrderId(order.id);
+    setReorderNotice(null);
+    try {
+      const result = await dataService.reconcileCustomerReorder(
+        restaurant.id,
+        linkedPhone,
+        order.id
+      );
+      if (result.itemsToAdd.length === 0) {
+        setReorderNotice({
+          tone: 'warning',
+          text:
+            result.skippedItems.length > 0
+              ? `Could not reorder ${order.id}: ${result.skippedItems
+                  .map((s) => `${s.name} (${s.reason})`)
+                  .join(', ')}.`
+              : `No available dishes left to reorder from ${order.id}.`,
+        });
+        return;
+      }
+      if (onApplyReconciledReorder) {
+        onApplyReconciledReorder(result.itemsToAdd);
+      } else if (onReorderItems) {
+        onReorderItems(order.items);
+      }
+      const notes: string[] = [];
+      if (result.skippedItems.length > 0) {
+        const skippedList = result.skippedItems
+          .map((s) => `${s.name} (${s.reason})`)
+          .join(', ');
+        notes.push(`Skipped ${skippedList}`);
+      }
+      if (result.priceChanged) {
+        notes.push("updated to today's live menu prices");
+      }
+      setReorderNotice({
+        tone: result.skippedItems.length > 0 ? 'warning' : 'info',
+        text:
+          notes.length > 0
+            ? `Added ${result.itemsToAdd.length} ${result.itemsToAdd.length === 1 ? 'dish' : 'dishes'} from ${order.id} — ${notes.join(' · ')}.`
+            : `Added ${result.itemsToAdd.length} ${result.itemsToAdd.length === 1 ? 'dish' : 'dishes'} from ${order.id} to your cart.`,
+      });
+    } catch (err) {
+      setReorderNotice({
+        tone: 'warning',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not reorder that meal right now.',
+      });
+    } finally {
+      setReorderingOrderId(null);
+    }
+  };
 
   // Validate table QR token in Demo Mode synchronously against scoped tables (skip when dineInEnabled is OFF)
   const localVerifiedTable = useMemo<VerifiedTableContext | null>(() => {
@@ -492,20 +807,14 @@ export function CustomerStorefront({
     });
   }, [cartItems, menuItems, menuDynamicEnabled]);
 
-  const filteredItems = useMemo(
-    () =>
-      filterMenuItemsSmart({
-        items: menuItems,
-        searchQuery,
-        activeCategoryId,
-        vegOnly,
-        dietaryFilters,
-        combosOnly,
-        excludedAllergens,
-        menuDynamicEnabled,
-      }),
-    [
-      menuItems,
+  const favoriteIdSet = useMemo(
+    () => new Set(favoriteItemIds),
+    [favoriteItemIds]
+  );
+
+  const filteredItems = useMemo(() => {
+    const base = filterMenuItemsSmart({
+      items: menuItems,
       searchQuery,
       activeCategoryId,
       vegOnly,
@@ -513,8 +822,24 @@ export function CustomerStorefront({
       combosOnly,
       excludedAllergens,
       menuDynamicEnabled,
-    ]
-  );
+    });
+    if (customerQuickReorderEnabled && favoritesOnly) {
+      return base.filter((m) => favoriteIdSet.has(m.id));
+    }
+    return base;
+  }, [
+    menuItems,
+    searchQuery,
+    activeCategoryId,
+    vegOnly,
+    dietaryFilters,
+    combosOnly,
+    excludedAllergens,
+    menuDynamicEnabled,
+    customerQuickReorderEnabled,
+    favoritesOnly,
+    favoriteIdSet,
+  ]);
 
   // Group filtered dishes by category for authentic Swiggy/Zomato browse rhythm
   const groupedSections = useMemo(() => {
@@ -966,6 +1291,29 @@ export function CustomerStorefront({
               <FoodTypeBadge isVeg={true} size="sm" />
               Veg Only
             </button>
+
+            {customerQuickReorderEnabled && (favoriteItemIds.length > 0 || linkedPhone) && (
+              <button
+                type="button"
+                data-testid="favorites-filter-pill"
+                onClick={() => setFavoritesOnly((prev) => !prev)}
+                aria-pressed={favoritesOnly}
+                className={`h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-200 whitespace-nowrap shrink-0 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ${
+                  favoritesOnly
+                    ? 'border-rose-500 bg-rose-50 text-rose-800'
+                    : 'border-stone-200/80 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <Heart
+                  className={`w-3.5 h-3.5 ${
+                    favoritesOnly || favoriteItemIds.length > 0
+                      ? 'fill-rose-500 text-rose-500'
+                      : 'text-stone-400'
+                  }`}
+                />
+                Favourites ({favoriteItemIds.length})
+              </button>
+            )}
           </div>
 
           {/* Module #10: Smart Dietary / Combos / Allergen Exclusion Bar (hidden when menu_dynamic is OFF) */}
@@ -1150,6 +1498,490 @@ export function CustomerStorefront({
 
       {/* Editorial Menu Grid */}
       <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-7 space-y-9">
+        {customerQuickReorderEnabled && (
+          <section
+            data-testid="quick-reorder-saved-card"
+            className={`rounded-3xl border bg-white p-4 sm:p-5 shadow-[0_2px_14px_rgba(0,0,0,0.04)] transition-all space-y-3.5 ${
+              phonePromptHighlight
+                ? 'border-rose-400 ring-2 ring-rose-200'
+                : 'border-stone-200/80'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-zinc-800 shrink-0" />
+                  <h2 className="text-sm font-bold text-zinc-900">
+                    Quick Reorder &amp; Saved
+                  </h2>
+                  {linkedPhone && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[10px] font-semibold text-emerald-800 font-mono">
+                      +91 {linkedPhone}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  {linkedPhone
+                    ? `${recentOrders.length} recent ${recentOrders.length === 1 ? 'order' : 'orders'} · ${savedAddresses.length} saved ${savedAddresses.length === 1 ? 'address' : 'addresses'} · ${favoriteItemIds.length} ${favoriteItemIds.length === 1 ? 'favourite' : 'favourites'}`
+                    : 'Enter your mobile number to reorder past meals, use saved addresses, and heart favourite dishes.'}
+                </p>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void loadCustomerQuickProfile(quickPhoneInput);
+                }}
+                className="flex flex-wrap items-center gap-2 shrink-0"
+              >
+                <input
+                  id="quick-phone-input"
+                  type="tel"
+                  inputMode="numeric"
+                  data-testid="quick-phone-input"
+                  value={quickPhoneInput}
+                  onChange={(e) => setQuickPhoneInput(e.target.value)}
+                  placeholder="10-digit mobile"
+                  aria-label="Mobile number for saved orders and favourites"
+                  className="h-9 w-36 sm:w-40 px-3 rounded-xl border border-stone-200 bg-stone-50/70 text-xs font-mono text-zinc-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                />
+                <button
+                  type="submit"
+                  disabled={quickProfileLoading}
+                  data-testid="load-saved-profile-button"
+                  className="h-9 px-3.5 rounded-xl bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap transition-colors"
+                >
+                  {quickProfileLoading ? 'Loading...' : 'Load Saved'}
+                </button>
+                {!cloudMode && !linkedPhone && (
+                  <button
+                    type="button"
+                    data-testid="demo-regular-button"
+                    onClick={() => {
+                      setQuickPhoneInput(DEMO_REGULAR_PHONE);
+                      void loadCustomerQuickProfile(DEMO_REGULAR_PHONE);
+                    }}
+                    className="h-9 px-3 rounded-xl border border-amber-300/80 bg-amber-50 text-amber-900 text-[11px] font-semibold hover:bg-amber-100 whitespace-nowrap transition-colors"
+                  >
+                    Demo Regular
+                  </button>
+                )}
+                {linkedPhone && (
+                  <button
+                    type="button"
+                    onClick={handleUnlinkQuickPhone}
+                    className="h-9 px-2.5 rounded-xl border border-stone-200 text-[11px] font-medium text-stone-600 hover:bg-stone-50 whitespace-nowrap"
+                  >
+                    Switch
+                  </button>
+                )}
+              </form>
+            </div>
+
+            {quickProfileError && (
+              <p
+                data-testid="quick-profile-error"
+                className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200/80 rounded-xl px-3 py-2"
+              >
+                {quickProfileError}
+              </p>
+            )}
+
+            {reorderNotice && (
+              <div
+                data-testid="reorder-notice-banner"
+                className={`rounded-xl border px-3 py-2 flex items-start justify-between gap-2 text-[11px] font-medium ${
+                  reorderNotice.tone === 'warning'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <span>{reorderNotice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setReorderNotice(null)}
+                  aria-label="Dismiss reorder notice"
+                  className="p-0.5 rounded hover:bg-black/5 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {linkedPhone && recentOrders.length > 0 && (
+              <div
+                data-testid="quick-recent-orders-list"
+                className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1"
+              >
+                {recentOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    data-testid={`quick-order-card-${order.id}`}
+                    className="rounded-2xl border border-stone-200/80 bg-stone-50/50 p-3 flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-stone-500">
+                        <span className="font-mono text-zinc-700 font-semibold">
+                          {order.id}
+                        </span>
+                        <span className="tabular-nums">
+                          {formatOrderDate(order.createdAt)}
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-zinc-800 line-clamp-2 leading-snug">
+                        {order.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-stone-200/60">
+                      <span className="text-xs font-bold text-zinc-900 tabular-nums">
+                        {formatINR(order.grandTotal)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={Boolean(orderingBlockedReason) || reorderingOrderId === order.id}
+                        onClick={() => void handleQuickReorderOrder(order)}
+                        data-testid={`quick-reorder-order-${order.id}`}
+                        className="h-7 px-3 rounded-lg bg-zinc-900 text-white text-[11px] font-semibold hover:bg-zinc-800 disabled:opacity-50 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        {reorderingOrderId === order.id ? 'Adding...' : 'Reorder'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {linkedPhone && recentOrders.length === 0 && !quickProfileLoading && (
+              <p className="text-[11px] text-stone-500 bg-stone-50 border border-stone-200/70 rounded-xl px-3 py-2">
+                No past orders found yet for <span className="font-mono">+91 {linkedPhone}</span> at{' '}
+                {restaurant.name}. Tap the heart on any dish to save it for next time!
+              </p>
+            )}
+          </section>
+        )}
+
+        {/* Module #16: Live Offers & Happy Hours horizontal strip (hidden when OFF) */}
+        {couponsAutoDiscountsEnabled &&
+          (storefrontOffers.activeOffers.length > 0 ||
+            storefrontOffers.upcomingHappyHours.length > 0) && (
+            <section
+              data-testid="storefront-offers-strip"
+              className="space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-zinc-700" />
+                  <h2 className="text-xs font-bold tracking-tight text-zinc-900">
+                    Live Offers &amp; Happy Hours
+                  </h2>
+                </div>
+                <span className="text-[10px] font-medium text-stone-500">
+                  Tap to copy code · IST times
+                </span>
+              </div>
+              <div className="flex gap-2.5 overflow-x-auto pb-1 scrollbar-none">
+                {storefrontOffers.activeOffers.map((offer) => (
+                  <button
+                    key={offer.id}
+                    type="button"
+                    onClick={() => handleCopyOrApplyOffer(offer.code)}
+                    data-testid={`offer-banner-${offer.code}`}
+                    className={`shrink-0 w-[235px] text-left rounded-2xl border p-3 transition-all shadow-[0_2px_10px_rgba(0,0,0,0.03)] ${
+                      offer.isHappyHour
+                        ? 'border-amber-200/90 bg-gradient-to-br from-amber-50 to-orange-50/60 hover:border-amber-300'
+                        : offer.isAutoApply
+                          ? 'border-emerald-200/90 bg-gradient-to-br from-emerald-50 to-teal-50/50 hover:border-emerald-300'
+                          : 'border-stone-200/80 bg-white hover:border-stone-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-[10px] font-bold uppercase tracking-wider ${
+                          offer.isHappyHour
+                            ? 'text-amber-800'
+                            : offer.isAutoApply
+                              ? 'text-emerald-800'
+                              : 'text-zinc-700'
+                        }`}
+                      >
+                        {offer.isHappyHour
+                          ? `Happy Hour · Ends ${formatHhmm12Hour(offer.happyHourEnd)} IST`
+                          : offer.isAutoApply
+                            ? 'Auto-Applied'
+                            : offer.code}
+                      </span>
+                      {copiedOfferCode === offer.code ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Copy className="w-3 h-3 text-stone-400 shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-xs font-bold text-zinc-900 mt-1 truncate">
+                      {offer.discountLabel}
+                    </p>
+                    <p className="text-[11px] text-stone-600 mt-0.5 truncate">
+                      {offer.title || offer.description}
+                    </p>
+                    <p className="text-[10px] font-mono text-stone-500 mt-1">
+                      {offer.minOrderAmount > 0
+                        ? `Min ₹${Math.round(offer.minOrderAmount)} · `
+                        : ''}
+                      {copiedOfferCode === offer.code
+                        ? 'Copied for checkout!'
+                        : offer.isAutoApply
+                          ? 'Applies automatically'
+                          : `Code: ${offer.code}`}
+                    </p>
+                  </button>
+                ))}
+                {storefrontOffers.upcomingHappyHours.map((offer) => (
+                  <div
+                    key={offer.id}
+                    data-testid={`upcoming-hh-${offer.code}`}
+                    className="shrink-0 w-[235px] text-left rounded-2xl border border-dashed border-stone-300 bg-stone-50/90 p-3"
+                  >
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                      <Clock className="w-3 h-3" />
+                      Starts {formatHhmm12Hour(offer.happyHourStart)} IST
+                    </div>
+                    <p className="text-xs font-bold text-zinc-800 mt-1 truncate">
+                      {offer.discountLabel}
+                    </p>
+                    <p className="text-[11px] text-stone-500 mt-0.5 truncate">
+                      {offer.title}
+                    </p>
+                    <p className="text-[10px] font-mono text-stone-400 mt-1">
+                      {formatHhmm12Hour(offer.happyHourStart)}–{formatHhmm12Hour(offer.happyHourEnd)} IST
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+        {/* Module #15: Loyalty Wallet & Refer-a-Friend Strip (hidden completely when OFF) */}
+        {loyaltyWalletEnabled && (
+          <section
+            data-testid="storefront-loyalty-wallet-section"
+            className="bg-white border border-stone-200/80 shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-3xl p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: hexToRgba(accent, 0.12),
+                    color: accent,
+                  }}
+                >
+                  <Wallet className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-bold text-zinc-900">
+                      Loyalty Wallet &amp; Refer-a-Friend
+                    </h2>
+                    {(loyaltySummary?.loyaltyEnabled ?? restaurant.loyaltyEnabled !== false) && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/70 tabular-nums">
+                        Earn {loyaltySummary?.loyaltyPercent ?? restaurant.loyaltyPercent ?? 5}% cashback on every order
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-stone-500 mt-0.5">
+                    {linkedPhone && loyaltySummary
+                      ? `Linked to +91 ${linkedPhone} · Redeem up to ${loyaltySummary.maxRedemptionPercent}% of any order subtotal.`
+                      : 'Enter your mobile number to view your cashback wallet balance and personal referral code.'}
+                  </p>
+                </div>
+              </div>
+
+              {!linkedPhone && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void loadCustomerLoyaltySummary(walletPhoneInput);
+                  }}
+                  className="flex items-center gap-2 shrink-0"
+                >
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    value={walletPhoneInput}
+                    onChange={(e) => setWalletPhoneInput(e.target.value)}
+                    placeholder="10-digit mobile"
+                    data-testid="loyalty-wallet-phone-input"
+                    className="h-9 w-36 sm:w-40 px-3 rounded-xl border border-stone-200 bg-stone-50 text-xs font-mono text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loyaltyLoading}
+                    data-testid="loyalty-wallet-load-btn"
+                    className="h-9 px-3.5 rounded-xl bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {loyaltyLoading ? 'Loading...' : 'View Wallet'}
+                  </button>
+                  {!cloudMode && (
+                    <button
+                      type="button"
+                      onClick={() => void loadCustomerLoyaltySummary(DEMO_REGULAR_PHONE)}
+                      className="h-9 px-3 rounded-xl border border-stone-200 bg-stone-50 text-[11px] font-semibold text-zinc-700 hover:bg-stone-100 whitespace-nowrap"
+                    >
+                      Try Demo
+                    </button>
+                  )}
+                </form>
+              )}
+            </div>
+
+            {loyaltyError && (
+              <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200/80 rounded-xl px-3 py-2">
+                {loyaltyError}
+              </p>
+            )}
+
+            {linkedPhone && loyaltySummary && (
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                  {/* Balance tile */}
+                  <div className="md:col-span-4 rounded-2xl border border-stone-200/80 bg-stone-50/70 p-3.5 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                        Wallet Balance
+                      </p>
+                      <p
+                        data-testid="storefront-loyalty-balance"
+                        className="text-2xl font-extrabold text-zinc-900 tabular-nums mt-0.5"
+                      >
+                        {formatINR(loyaltySummary.balance)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLoyaltyLedgerOpen((v) => !v)}
+                      data-testid="toggle-loyalty-ledger-btn"
+                      className="h-8 px-2.5 rounded-xl border border-stone-200 bg-white text-[11px] font-semibold text-zinc-700 hover:bg-stone-50 inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      {loyaltyLedgerOpen ? (
+                        <>
+                          Hide <ChevronUp className="w-3.5 h-3.5" />
+                        </>
+                      ) : (
+                        <>
+                          History <ChevronDown className="w-3.5 h-3.5" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Refer-a-Friend tile */}
+                  {loyaltySummary.referralEnabled && (
+                    <div className="md:col-span-8 rounded-2xl border border-amber-200/80 bg-amber-50/50 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-950">
+                          <Gift className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          Invite friends — they get {formatINR(loyaltySummary.referralRefereeCredit)} off, you earn {formatINR(loyaltySummary.referralReferrerCredit)}!
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                          <span
+                            data-testid="storefront-referral-code"
+                            className="font-mono text-sm font-extrabold tracking-wider px-2.5 py-0.5 rounded-lg bg-white border border-amber-300/80 text-zinc-900"
+                          >
+                            {loyaltySummary.referralCode}
+                          </span>
+                          <span className="text-[11px] text-amber-900/80 tabular-nums">
+                            {loyaltySummary.totalReferrals} referred · {formatINR(loyaltySummary.totalReferralEarned)} earned
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyReferralCode(loyaltySummary.referralCode)}
+                          data-testid="copy-referral-code-btn"
+                          className="h-8 px-3 rounded-xl border border-stone-200 bg-white text-[11px] font-semibold text-zinc-800 hover:bg-stone-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          {referralCopied ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy Code
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={buildWhatsAppReferralShareUrl({
+                            restaurantName: restaurant.name,
+                            referralCode: loyaltySummary.referralCode,
+                            refereeCredit: loyaltySummary.referralRefereeCredit,
+                            storefrontUrl:
+                              typeof window !== 'undefined'
+                                ? `${window.location.origin}/r/${restaurant.slug}`
+                                : undefined,
+                          })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="whatsapp-referral-share-btn"
+                          className="h-8 px-3 rounded-xl bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          WhatsApp
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {loyaltyLedgerOpen && (
+                  <div
+                    data-testid="storefront-loyalty-ledger"
+                    className="rounded-2xl border border-stone-200/80 bg-stone-50/40 divide-y divide-stone-200/70 overflow-hidden"
+                  >
+                    {loyaltySummary.recentTransactions.length === 0 ? (
+                      <p className="text-[11px] text-stone-500 px-3.5 py-3">
+                        No wallet activity yet. Place your first order to start earning cashback!
+                      </p>
+                    ) : (
+                      loyaltySummary.recentTransactions.map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium text-zinc-900 truncate">
+                              {tx.note || tx.txType.replace(/_/g, ' ')}
+                            </p>
+                            <p className="text-[10px] text-stone-500 tabular-nums">
+                              {formatOrderDate(tx.createdAt)} · Balance after: {formatINR(tx.balanceAfter)}
+                            </p>
+                          </div>
+                          <span
+                            className={`font-bold tabular-nums shrink-0 ${
+                              tx.amount < 0
+                                ? 'text-rose-700'
+                                : tx.amount > 0
+                                  ? 'text-emerald-700'
+                                  : 'text-stone-500'
+                            }`}
+                          >
+                            {tx.amount > 0 ? `+${formatINR(tx.amount)}` : tx.amount < 0 ? `−${formatINR(Math.abs(tx.amount))}` : 'Applied'}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
         {menuDynamicEnabled && outOfStockCartItems.length > 0 && (
           <div
             data-testid="cart-oos-warning"
@@ -1179,6 +2011,7 @@ export function CustomerStorefront({
             </p>
             {(searchQuery ||
               vegOnly ||
+              favoritesOnly ||
               activeCategoryId !== 'all' ||
               dietaryFilters.length > 0 ||
               combosOnly ||
@@ -1188,6 +2021,7 @@ export function CustomerStorefront({
                 onClick={() => {
                   setSearchQuery('');
                   setVegOnly(false);
+                  setFavoritesOnly(false);
                   setDietaryFilters([]);
                   setCombosOnly(false);
                   setExcludedAllergens([]);
@@ -1364,6 +2198,29 @@ export function CustomerStorefront({
                             accentColor={accent}
                             compact
                           />
+                          {customerQuickReorderEnabled && (
+                            <button
+                              type="button"
+                              disabled={favoriteBusyId === item.id}
+                              onClick={() => void handleToggleFavoriteDish(item)}
+                              aria-label={
+                                favoriteIdSet.has(item.id)
+                                  ? `Remove ${item.name} from favourites`
+                                  : `Save ${item.name} to favourites`
+                              }
+                              aria-pressed={favoriteIdSet.has(item.id)}
+                              data-testid={`favorite-toggle-${item.id}`}
+                              className="absolute top-1.5 right-1.5 z-10 w-7 h-7 rounded-full bg-white/95 backdrop-blur-sm border border-stone-200/80 shadow-sm flex items-center justify-center hover:scale-105 active:scale-95 disabled:opacity-50 transition-transform"
+                            >
+                              <Heart
+                                className={`w-3.5 h-3.5 transition-colors ${
+                                  favoriteIdSet.has(item.id)
+                                    ? 'fill-rose-500 text-rose-500'
+                                    : 'text-stone-500 hover:text-rose-500'
+                                }`}
+                              />
+                            </button>
+                          )}
                         </div>
 
                         <div className="-mt-4 relative z-10 w-[96px]">
@@ -1548,6 +2405,13 @@ export function CustomerStorefront({
         dineInEnabled={dineInEnabled}
         orderLiveTrackingEnabled={orderLiveTrackingEnabled}
         paymentsSplitEnabled={paymentsSplitEnabled}
+        customerQuickReorderEnabled={customerQuickReorderEnabled}
+        loyaltyWalletEnabled={loyaltyWalletEnabled}
+        couponsAutoDiscountsEnabled={couponsAutoDiscountsEnabled}
+        prefillCouponCode={pendingPromoCode}
+        linkedPhone={linkedPhone}
+        savedAddresses={savedAddresses}
+        onSavedAddressesChange={setSavedAddresses}
         orderingBlockedReason={orderingBlockedReason}
         onClose={() => setDrawerOpen(false)}
         onSwitchToTracker={() => setDrawerMode('tracker')}
@@ -1558,6 +2422,9 @@ export function CustomerStorefront({
         onClearCart={onClearCart}
         onPlaceOrder={async (params) => {
           const order = await onPlaceOrder(params);
+          if (loyaltyWalletEnabled && (linkedPhone || params.customerPhone)) {
+            void loadCustomerLoyaltySummary(linkedPhone || params.customerPhone, { silent: true });
+          }
           if (order.orderType === 'dine_in' && activeTableTabKey) {
             setTableTabMap((prev) => {
               const current = prev[activeTableTabKey] ?? [];

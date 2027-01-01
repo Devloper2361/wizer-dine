@@ -220,15 +220,67 @@ export interface ComboItem {
 
 export type CouponDiscountType = 'percent' | 'flat';
 
+export type CouponLifecycleStatus =
+  | 'live'
+  | 'scheduled'
+  | 'happy_hour_waiting'
+  | 'paused'
+  | 'limit_reached'
+  | 'expired';
+
 export interface Coupon {
   id: string;
   restaurantId: string;
   code: string;
+  title?: string;
+  description?: string;
   discountType: CouponDiscountType;
   value: number;
+  maxDiscount?: number;
   minOrderAmount: number;
+  isAutoApply?: boolean;
+  isHappyHour?: boolean;
+  happyHourStart?: string;
+  happyHourEnd?: string;
+  activeDays?: number[];
+  applicableOrderTypes?: OrderType[];
+  usageLimit?: number;
+  usageCount?: number;
+  startsAt?: string | null;
+  expiresAt?: string | null;
+  priority?: number;
   isActive: boolean;
   createdAt: string;
+}
+
+export interface PublicOfferSummary {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  discountType: CouponDiscountType;
+  value: number;
+  maxDiscount: number;
+  minOrderAmount: number;
+  isAutoApply: boolean;
+  isHappyHour: boolean;
+  happyHourStart: string;
+  happyHourEnd: string;
+  activeDays: number[];
+  applicableOrderTypes: OrderType[];
+  priority: number;
+  lifecycleStatus: CouponLifecycleStatus;
+  discountLabel: string;
+  appliedLabel: string;
+}
+
+export interface NextAutoDiscountHint {
+  couponId: string;
+  code: string;
+  title: string;
+  minOrderAmount: number;
+  amountNeeded: number;
+  potentialDiscountLabel: string;
 }
 
 export interface CustomerFeedback {
@@ -278,6 +330,11 @@ export interface Restaurant {
   paymentGatewayProvider?: PaymentGatewayProvider;
   loyaltyPercent?: number;
   loyaltyEnabled?: boolean;
+  loyaltyMaxRedemptionPercent?: number;
+  referralEnabled?: boolean;
+  referralReferrerCredit?: number;
+  referralRefereeCredit?: number;
+  referralMinOrder?: number;
   googleReviewUrl?: string;
   openingTime?: string;
   closingTime?: string;
@@ -369,8 +426,13 @@ export interface Order {
   grandTotal: number;
   couponCode?: string;
   discountAmount?: number;
+  appliedCouponId?: string;
+  autoDiscountApplied?: boolean;
+  appliedDiscountLabel?: string;
   loyaltyRedeemed?: number;
   loyaltyEarned?: number;
+  referralCodeUsed?: string;
+  referralDiscount?: number;
   customerRating?: number;
   status: OrderStatus;
   paymentMethod: PaymentMethod;
@@ -408,6 +470,109 @@ export interface CartItem {
 
 export type CartByRestaurant = Record<string, CartItem[]>;
 
+export type AddressLabel = 'Home' | 'Work' | 'Other';
+
+export interface CustomerSavedAddress {
+  id: string;
+  restaurantId: string;
+  customerPhone: string;
+  label: AddressLabel;
+  addressLine: string;
+  landmark: string;
+  pincode: string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerFavorite {
+  id: string;
+  restaurantId: string;
+  customerPhone: string;
+  menuItemId: string;
+  createdAt: string;
+}
+
+export interface CustomerProfileOrderSummary {
+  id: string;
+  createdAt: string;
+  orderType: OrderType;
+  status: OrderStatus;
+  grandTotal: number;
+  items: OrderItem[];
+}
+
+export interface ReorderSkippedItem {
+  name: string;
+  reason: string;
+}
+
+export interface ReconciledReorderItem {
+  menuItemId: string;
+  name: string;
+  qty: number;
+  isVeg: boolean;
+  imageUrl: string;
+  unitPrice: number;
+  previousPrice: number;
+  selectedVariant?: MenuItemVariant;
+  selectedAddons?: MenuItemAddon[];
+  cookingNote?: string;
+}
+
+export interface ReconcileReorderResult {
+  itemsToAdd: ReconciledReorderItem[];
+  skippedItems: ReorderSkippedItem[];
+  priceChanged: boolean;
+}
+
+export type LoyaltyTxType =
+  | 'cashback_earn'
+  | 'wallet_redeem'
+  | 'referral_referrer_bonus'
+  | 'referral_referee_credit'
+  | 'manual_adjustment';
+
+export interface LoyaltyTransaction {
+  id: string;
+  restaurantId: string;
+  customerPhone: string;
+  orderId?: string | null;
+  txType: LoyaltyTxType;
+  amount: number;
+  balanceAfter: number;
+  note: string;
+  createdAt: string;
+}
+
+export interface CustomerReferral {
+  id: string;
+  restaurantId: string;
+  referralCode: string;
+  referrerPhone: string;
+  refereePhone: string;
+  orderId?: string | null;
+  referrerCredit: number;
+  refereeCredit: number;
+  createdAt: string;
+}
+
+export interface CustomerLoyaltySummary {
+  phone: string;
+  balance: number;
+  referralCode: string;
+  totalReferrals: number;
+  totalReferralEarned: number;
+  loyaltyEnabled: boolean;
+  loyaltyPercent: number;
+  maxRedemptionPercent: number;
+  referralEnabled: boolean;
+  referralReferrerCredit: number;
+  referralRefereeCredit: number;
+  referralMinOrder: number;
+  recentTransactions: LoyaltyTransaction[];
+}
+
 export interface PlatformData {
   restaurants: Restaurant[];
   categories: Category[];
@@ -419,6 +584,10 @@ export interface PlatformData {
   tenantFeatureOverrides?: TenantFeatureOverride[];
   superadminAuditLogs?: SuperAdminAuditLog[];
   orderPaymentSplits?: OrderPaymentSplit[];
+  customerSavedAddresses?: CustomerSavedAddress[];
+  customerFavorites?: CustomerFavorite[];
+  loyaltyTransactions?: LoyaltyTransaction[];
+  customerReferrals?: CustomerReferral[];
 }
 
 export interface CustomerRecord {
@@ -446,6 +615,7 @@ export interface BillBreakdown {
   gstAmount: number;
   loyaltyRedeemed?: number;
   loyaltyEarned?: number;
+  referralDiscount?: number;
   grandTotal: number;
 }
 
@@ -482,6 +652,11 @@ export interface CreateRestaurantInput {
   paymentGatewayProvider?: PaymentGatewayProvider;
   loyaltyPercent?: number;
   loyaltyEnabled?: boolean;
+  loyaltyMaxRedemptionPercent?: number;
+  referralEnabled?: boolean;
+  referralReferrerCredit?: number;
+  referralRefereeCredit?: number;
+  referralMinOrder?: number;
   googleReviewUrl?: string;
   openingTime?: string;
   closingTime?: string;

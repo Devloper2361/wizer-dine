@@ -1856,3 +1856,871 @@ $$;
 revoke all on function public.pay_public_order_split(text, text, text, text, text) from public;
 grant execute on function public.pay_public_order_split(text, text, text, text, text) to anon, authenticated;
 
+-- ---------------------------------------------------------------------------
+-- Module #14: One-Tap Reordering, Multi-Address Book & Favourite Dishes
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.customer_saved_addresses (
+  id text primary key default ('addr_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  customer_phone text not null,
+  label text not null default 'Home' check (label in ('Home', 'Work', 'Other')),
+  address_line text not null,
+  landmark text not null default '',
+  pincode text not null default '',
+  is_default boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_customer_saved_addresses_tenant_phone
+  on public.customer_saved_addresses(restaurant_id, customer_phone);
+
+create table if not exists public.customer_favorites (
+  id text primary key default ('fav_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  customer_phone text not null,
+  menu_item_id text not null references public.menu_items(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, customer_phone, menu_item_id)
+);
+
+create index if not exists idx_customer_favorites_tenant_phone
+  on public.customer_favorites(restaurant_id, customer_phone);
+
+alter table public.customer_saved_addresses enable row level security;
+alter table public.customer_favorites enable row level security;
+
+-- Closed to raw anon table reads/writes; storefront goes through rate-limited API routes / SECURITY DEFINER RPCs.
+revoke all on table public.customer_saved_addresses from anon, public;
+grant select, insert, update, delete on table public.customer_saved_addresses to authenticated;
+
+revoke all on table public.customer_favorites from anon, public;
+grant select, insert, update, delete on table public.customer_favorites to authenticated;
+
+drop policy if exists "Staff and super admin read scoped customer addresses" on public.customer_saved_addresses;
+create policy "Staff and super admin read scoped customer addresses"
+  on public.customer_saved_addresses for select
+  to authenticated
+  using (public.is_super_admin() or public.is_staff_for_restaurant(restaurant_id));
+
+drop policy if exists "Staff and super admin read scoped customer favorites" on public.customer_favorites;
+create policy "Staff and super admin read scoped customer favorites"
+  on public.customer_favorites for select
+  to authenticated
+  using (public.is_super_admin() or public.is_staff_for_restaurant(restaurant_id));
+
+create or replace function public.get_customer_quick_profile(
+  p_restaurant_id text,
+  p_customer_phone text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_addresses jsonb;
+  v_favorites jsonb;
+  v_orders jsonb;
+begin
+  if p_restaurant_id is null or p_customer_phone !~ '^[6-9][0-9]{9}$' then
+    raise exception 'INVALID_INPUT: Valid restaurant_id and 10-digit Indian phone required.';
+  end if;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', a.id,
+        'restaurantId', a.restaurant_id,
+        'customerPhone', a.customer_phone,
+        'label', a.label,
+        'addressLine', a.address_line,
+        'landmark', a.landmark,
+        'pincode', a.pincode,
+        'isDefault', a.is_default,
+        'createdAt', a.created_at,
+        'updatedAt', a.updated_at
+      )
+      order by a.is_default desc, a.updated_at desc
+    ),
+    '[]'::jsonb
+  )
+  into v_addresses
+  from public.customer_saved_addresses a
+  where a.restaurant_id = p_restaurant_id
+    and a.customer_phone = p_customer_phone;
+
+  select coalesce(jsonb_agg(f.menu_item_id order by f.created_at desc), '[]'::jsonb)
+  into v_favorites
+  from public.customer_favorites f
+  where f.restaurant_id = p_restaurant_id
+    and f.customer_phone = p_customer_phone;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', o.id,
+        'createdAt', o.created_at,
+        'orderType', o.order_type,
+        'status', o.status,
+        'grandTotal', o.grand_total,
+        'items', o.items
+      )
+      order by o.created_at desc
+    ),
+    '[]'::jsonb
+  )
+  into v_orders
+  from (
+    select id, created_at, order_type, status, grand_total, items
+    from public.orders
+    where restaurant_id = p_restaurant_id
+      and regexp_replace(customer_phone, '\D', '', 'g') like '%' || p_customer_phone
+      and status <> 'cancelled'
+    order by created_at desc
+    limit 3
+  ) o;
+
+  return jsonb_build_object(
+    'recentOrders', v_orders,
+    'savedAddresses', v_addresses,
+    'favoriteItemIds', v_favorites
+  );
+end;
+$$;
+
+revoke all on function public.get_customer_quick_profile(text, text) from public;
+grant execute on function public.get_customer_quick_profile(text, text) to anon, authenticated;
+
+create or replace function public.upsert_customer_saved_address(
+  p_restaurant_id text,
+  p_customer_phone text,
+  p_address_id text,
+  p_label text,
+  p_address_line text,
+  p_landmark text,
+  p_pincode text,
+  p_is_default boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer;
+  v_target_id text;
+  v_existing public.customer_saved_addresses%rowtype;
+  v_make_default boolean;
+  v_result jsonb;
+begin
+  if p_restaurant_id is null or p_customer_phone !~ '^[6-9][0-9]{9}$' then
+    raise exception 'INVALID_PHONE: Valid 10-digit Indian mobile required.';
+  end if;
+  if p_label not in ('Home', 'Work', 'Other') then
+    raise exception 'INVALID_ADDRESS_LABEL: Label must be Home, Work, or Other.';
+  end if;
+  if p_address_line is null or length(trim(p_address_line)) < 5 or length(trim(p_address_line)) > 240 then
+    raise exception 'INVALID_ADDRESS_LINE: Address must be 5-240 characters.';
+  end if;
+  if coalesce(p_pincode, '') <> '' and p_pincode !~ '^[0-9]{6}$' then
+    raise exception 'INVALID_PINCODE: PIN code must be 6 digits.';
+  end if;
+
+  if p_address_id is not null and length(trim(p_address_id)) > 0 then
+    select * into v_existing from public.customer_saved_addresses where id = trim(p_address_id);
+    if not found then
+      raise exception 'ADDRESS_NOT_FOUND: Saved address not found.';
+    end if;
+    if v_existing.restaurant_id <> p_restaurant_id then
+      raise exception 'TENANT_SCOPE_VIOLATION: Cross-tenant address access denied.';
+    end if;
+    if v_existing.customer_phone <> p_customer_phone then
+      raise exception 'ADDRESS_NOT_FOUND: Saved address not found for this phone.';
+    end if;
+
+    v_make_default := coalesce(p_is_default, v_existing.is_default);
+    if v_make_default then
+      update public.customer_saved_addresses
+      set is_default = false
+      where restaurant_id = p_restaurant_id and customer_phone = p_customer_phone;
+    end if;
+
+    update public.customer_saved_addresses
+    set
+      label = p_label,
+      address_line = trim(p_address_line),
+      landmark = left(coalesce(trim(p_landmark), ''), 120),
+      pincode = coalesce(p_pincode, ''),
+      is_default = v_make_default,
+      updated_at = now()
+    where id = v_existing.id
+    returning id into v_target_id;
+  else
+    select count(*) into v_count
+    from public.customer_saved_addresses
+    where restaurant_id = p_restaurant_id and customer_phone = p_customer_phone;
+
+    if v_count >= 5 then
+      raise exception 'MAX_ADDRESSES_REACHED: Maximum 5 saved addresses per restaurant.';
+    end if;
+
+    v_make_default := (v_count = 0) or coalesce(p_is_default, false);
+    if v_make_default then
+      update public.customer_saved_addresses
+      set is_default = false
+      where restaurant_id = p_restaurant_id and customer_phone = p_customer_phone;
+    end if;
+
+    insert into public.customer_saved_addresses (
+      restaurant_id, customer_phone, label, address_line, landmark, pincode, is_default
+    ) values (
+      p_restaurant_id, p_customer_phone, p_label, trim(p_address_line),
+      left(coalesce(trim(p_landmark), ''), 120), coalesce(p_pincode, ''), v_make_default
+    )
+    returning id into v_target_id;
+  end if;
+
+  if not exists (
+    select 1 from public.customer_saved_addresses
+    where restaurant_id = p_restaurant_id and customer_phone = p_customer_phone and is_default = true
+  ) then
+    update public.customer_saved_addresses
+    set is_default = true
+    where id = (
+      select id from public.customer_saved_addresses
+      where restaurant_id = p_restaurant_id and customer_phone = p_customer_phone
+      order by updated_at desc limit 1
+    );
+  end if;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', a.id, 'restaurantId', a.restaurant_id, 'customerPhone', a.customer_phone,
+        'label', a.label, 'addressLine', a.address_line, 'landmark', a.landmark,
+        'pincode', a.pincode, 'isDefault', a.is_default,
+        'createdAt', a.created_at, 'updatedAt', a.updated_at
+      )
+      order by a.is_default desc, a.updated_at desc
+    ),
+    '[]'::jsonb
+  ) into v_result
+  from public.customer_saved_addresses a
+  where a.restaurant_id = p_restaurant_id and a.customer_phone = p_customer_phone;
+
+  return jsonb_build_object('savedAddressId', v_target_id, 'savedAddresses', v_result);
+end;
+$$;
+
+revoke all on function public.upsert_customer_saved_address(text, text, text, text, text, text, text, boolean) from public;
+grant execute on function public.upsert_customer_saved_address(text, text, text, text, text, text, text, boolean) to anon, authenticated;
+
+create or replace function public.delete_customer_saved_address(
+  p_restaurant_id text,
+  p_customer_phone text,
+  p_address_id text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_existing public.customer_saved_addresses%rowtype;
+  v_result jsonb;
+begin
+  select * into v_existing from public.customer_saved_addresses where id = trim(p_address_id);
+  if not found then
+    raise exception 'ADDRESS_NOT_FOUND: Saved address not found.';
+  end if;
+  if v_existing.restaurant_id <> p_restaurant_id then
+    raise exception 'TENANT_SCOPE_VIOLATION: Cross-tenant address deletion denied.';
+  end if;
+  if v_existing.customer_phone <> p_customer_phone then
+    raise exception 'ADDRESS_NOT_FOUND: Saved address not found for this phone.';
+  end if;
+
+  delete from public.customer_saved_addresses where id = v_existing.id;
+
+  if not exists (
+    select 1 from public.customer_saved_addresses
+    where restaurant_id = p_restaurant_id and customer_phone = p_customer_phone and is_default = true
+  ) then
+    update public.customer_saved_addresses
+    set is_default = true
+    where id = (
+      select id from public.customer_saved_addresses
+      where restaurant_id = p_restaurant_id and customer_phone = p_customer_phone
+      order by updated_at desc limit 1
+    );
+  end if;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', a.id, 'restaurantId', a.restaurant_id, 'customerPhone', a.customer_phone,
+        'label', a.label, 'addressLine', a.address_line, 'landmark', a.landmark,
+        'pincode', a.pincode, 'isDefault', a.is_default,
+        'createdAt', a.created_at, 'updatedAt', a.updated_at
+      )
+      order by a.is_default desc, a.updated_at desc
+    ),
+    '[]'::jsonb
+  ) into v_result
+  from public.customer_saved_addresses a
+  where a.restaurant_id = p_restaurant_id and a.customer_phone = p_customer_phone;
+
+  return jsonb_build_object('savedAddresses', v_result);
+end;
+$$;
+
+revoke all on function public.delete_customer_saved_address(text, text, text) from public;
+grant execute on function public.delete_customer_saved_address(text, text, text) to anon, authenticated;
+
+create or replace function public.toggle_customer_favorite(
+  p_restaurant_id text,
+  p_customer_phone text,
+  p_menu_item_id text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_item_restaurant_id text;
+  v_favorited boolean;
+  v_favorites jsonb;
+begin
+  if p_restaurant_id is null or p_customer_phone !~ '^[6-9][0-9]{9}$' then
+    raise exception 'INVALID_INPUT: Valid restaurant and 10-digit Indian phone required.';
+  end if;
+
+  select restaurant_id into v_item_restaurant_id
+  from public.menu_items where id = p_menu_item_id;
+
+  if not found then
+    raise exception 'MENU_ITEM_NOT_FOUND: Menu item not found.';
+  end if;
+  if v_item_restaurant_id <> p_restaurant_id then
+    raise exception 'TENANT_SCOPE_VIOLATION: Menu item belongs to another restaurant.';
+  end if;
+
+  if exists (
+    select 1 from public.customer_favorites
+    where restaurant_id = p_restaurant_id
+      and customer_phone = p_customer_phone
+      and menu_item_id = p_menu_item_id
+  ) then
+    delete from public.customer_favorites
+    where restaurant_id = p_restaurant_id
+      and customer_phone = p_customer_phone
+      and menu_item_id = p_menu_item_id;
+    v_favorited := false;
+  else
+    insert into public.customer_favorites (restaurant_id, customer_phone, menu_item_id)
+    values (p_restaurant_id, p_customer_phone, p_menu_item_id);
+    v_favorited := true;
+  end if;
+
+  select coalesce(jsonb_agg(f.menu_item_id order by f.created_at desc), '[]'::jsonb)
+  into v_favorites
+  from public.customer_favorites f
+  where f.restaurant_id = p_restaurant_id and f.customer_phone = p_customer_phone;
+
+  return jsonb_build_object('favorited', v_favorited, 'favoriteItemIds', v_favorites);
+end;
+$$;
+
+revoke all on function public.toggle_customer_favorite(text, text, text) from public;
+grant execute on function public.toggle_customer_favorite(text, text, text) to anon, authenticated;
+
+-- =============================================================================
+-- MODULE #15: Loyalty Wallet, Cashback Points & Referral Credits (loyalty_wallet)
+-- =============================================================================
+
+alter table public.restaurants
+  add column if not exists loyalty_max_redemption_percent numeric(5, 2) not null default 30
+    check (loyalty_max_redemption_percent >= 5 and loyalty_max_redemption_percent <= 100),
+  add column if not exists referral_enabled boolean not null default true,
+  add column if not exists referral_referrer_credit numeric(18, 2) not null default 50
+    check (referral_referrer_credit >= 0 and referral_referrer_credit <= 1000),
+  add column if not exists referral_referee_credit numeric(18, 2) not null default 50
+    check (referral_referee_credit >= 0 and referral_referee_credit <= 1000),
+  add column if not exists referral_min_order numeric(18, 2) not null default 249
+    check (referral_min_order >= 0);
+
+alter table public.orders
+  add column if not exists referral_code_used text not null default '',
+  add column if not exists referral_discount numeric(18, 2) not null default 0
+    check (referral_discount >= 0);
+
+create table if not exists public.loyalty_transactions (
+  id text primary key default ('ltx_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  customer_phone text not null,
+  order_id text references public.orders(id) on delete set null,
+  tx_type text not null check (tx_type in (
+    'cashback_earn',
+    'wallet_redeem',
+    'referral_referrer_bonus',
+    'referral_referee_credit',
+    'manual_adjustment'
+  )),
+  amount numeric(18, 2) not null,
+  balance_after numeric(18, 2) not null check (balance_after >= 0),
+  note text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_loyalty_tx_restaurant_phone_created
+  on public.loyalty_transactions(restaurant_id, customer_phone, created_at desc);
+
+create table if not exists public.customer_referrals (
+  id text primary key default ('ref_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  referral_code text not null,
+  referrer_phone text not null,
+  referee_phone text not null,
+  order_id text references public.orders(id) on delete set null,
+  referrer_credit numeric(18, 2) not null default 0 check (referrer_credit >= 0),
+  referee_credit numeric(18, 2) not null default 0 check (referee_credit >= 0),
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, referee_phone)
+);
+
+create index if not exists idx_customer_referrals_restaurant_referrer
+  on public.customer_referrals(restaurant_id, referrer_phone);
+
+alter table public.loyalty_transactions enable row level security;
+alter table public.customer_referrals enable row level security;
+
+revoke all on table public.loyalty_transactions from anon, public;
+revoke all on table public.customer_referrals from anon, public;
+
+grant select, insert on table public.loyalty_transactions to authenticated;
+grant select, insert on table public.customer_referrals to authenticated;
+
+drop policy if exists "Staff and super admin read loyalty transactions" on public.loyalty_transactions;
+create policy "Staff and super admin read loyalty transactions"
+  on public.loyalty_transactions for select
+  to authenticated
+  using (public.is_restaurant_owner(restaurant_id) or public.is_super_admin());
+
+drop policy if exists "Staff and super admin insert loyalty transactions" on public.loyalty_transactions;
+create policy "Staff and super admin insert loyalty transactions"
+  on public.loyalty_transactions for insert
+  to authenticated
+  with check (public.is_restaurant_owner(restaurant_id) or public.is_super_admin());
+
+drop policy if exists "Staff and super admin read customer referrals" on public.customer_referrals;
+create policy "Staff and super admin read customer referrals"
+  on public.customer_referrals for select
+  to authenticated
+  using (public.is_restaurant_owner(restaurant_id) or public.is_super_admin());
+
+drop policy if exists "Staff and super admin insert customer referrals" on public.customer_referrals;
+create policy "Staff and super admin insert customer referrals"
+  on public.customer_referrals for insert
+  to authenticated
+  with check (public.is_restaurant_owner(restaurant_id) or public.is_super_admin());
+
+-- Helper: deterministic tenant-scoped referral code matching src/lib/loyaltyWallet.ts
+create or replace function public.compute_referral_code(
+  p_slug text,
+  p_phone text
+)
+returns text
+language sql
+immutable
+as $$
+  select coalesce(nullif(left(upper(regexp_replace(coalesce(p_slug, ''), '[^A-Za-z0-9]', '', 'g')), 5), ''), 'THALI')
+    || '-'
+    || lpad(right(regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g'), 4), 4, '0');
+$$;
+
+-- Public RPC: fetch wallet summary, referral stats & last 10 ledger entries
+create or replace function public.get_customer_loyalty_summary(
+  p_restaurant_id text,
+  p_customer_phone text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_rest public.restaurants%rowtype;
+  v_phone text;
+  v_balance numeric(18, 2);
+  v_total_referrals integer;
+  v_total_referral_earned numeric(18, 2);
+  v_txs jsonb;
+begin
+  v_phone := right(regexp_replace(coalesce(p_customer_phone, ''), '[^0-9]', '', 'g'), 10);
+  if length(v_phone) <> 10 then
+    raise exception 'INVALID_PHONE: Valid 10-digit Indian mobile number required.';
+  end if;
+
+  select * into v_rest from public.restaurants where id = p_restaurant_id and is_active = true limit 1;
+  if not found then
+    raise exception 'RESTAURANT_NOT_FOUND: Restaurant not found.';
+  end if;
+
+  select greatest(0, round(coalesce(sum(amount), 0), 2))
+    into v_balance
+    from public.loyalty_transactions
+    where restaurant_id = p_restaurant_id and customer_phone = v_phone;
+
+  select count(*)::integer, coalesce(round(sum(referrer_credit), 2), 0)
+    into v_total_referrals, v_total_referral_earned
+    from public.customer_referrals
+    where restaurant_id = p_restaurant_id and referrer_phone = v_phone;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', t.id,
+        'restaurantId', t.restaurant_id,
+        'customerPhone', t.customer_phone,
+        'orderId', t.order_id,
+        'txType', t.tx_type,
+        'amount', t.amount,
+        'balanceAfter', t.balance_after,
+        'note', t.note,
+        'createdAt', t.created_at
+      )
+    ),
+    '[]'::jsonb
+  )
+  into v_txs
+  from (
+    select *
+    from public.loyalty_transactions
+    where restaurant_id = p_restaurant_id and customer_phone = v_phone
+    order by created_at desc
+    limit 10
+  ) t;
+
+  return jsonb_build_object(
+    'phone', v_phone,
+    'balance', coalesce(v_balance, 0),
+    'referralCode', public.compute_referral_code(v_rest.slug, v_phone),
+    'totalReferrals', coalesce(v_total_referrals, 0),
+    'totalReferralEarned', coalesce(v_total_referral_earned, 0),
+    'loyaltyEnabled', coalesce(v_rest.loyalty_enabled, true),
+    'loyaltyPercent', coalesce(v_rest.loyalty_percent, 5),
+    'maxRedemptionPercent', coalesce(v_rest.loyalty_max_redemption_percent, 30),
+    'referralEnabled', coalesce(v_rest.referral_enabled, true),
+    'referralReferrerCredit', coalesce(v_rest.referral_referrer_credit, 50),
+    'referralRefereeCredit', coalesce(v_rest.referral_referee_credit, 50),
+    'referralMinOrder', coalesce(v_rest.referral_min_order, 249),
+    'recentTransactions', v_txs
+  );
+end;
+$$;
+
+revoke all on function public.get_customer_loyalty_summary(text, text) from public;
+grant execute on function public.get_customer_loyalty_summary(text, text) to anon, authenticated;
+
+-- Public RPC: validate referral code strictly within a single restaurant
+create or replace function public.validate_public_referral_code(
+  p_restaurant_id text,
+  p_referee_phone text,
+  p_referral_code text,
+  p_subtotal numeric
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_rest public.restaurants%rowtype;
+  v_referee text;
+  v_code text;
+  v_referrer text;
+  v_prior_orders integer;
+  v_existing_ref boolean;
+begin
+  v_referee := right(regexp_replace(coalesce(p_referee_phone, ''), '[^0-9]', '', 'g'), 10);
+  v_code := upper(regexp_replace(trim(coalesce(p_referral_code, '')), '[^A-Za-z0-9-]', '', 'g'));
+
+  select * into v_rest from public.restaurants where id = p_restaurant_id and is_active = true limit 1;
+  if not found then
+    return jsonb_build_object('valid', false, 'code', 'INVALID_REFERRAL_CODE', 'error', 'Restaurant not found.');
+  end if;
+
+  if coalesce(v_rest.referral_enabled, true) = false then
+    return jsonb_build_object('valid', false, 'code', 'REFERRALS_DISABLED', 'error', 'Referral rewards are currently paused.');
+  end if;
+
+  if length(v_referee) <> 10 or length(v_code) < 5 then
+    return jsonb_build_object('valid', false, 'code', 'INVALID_REFERRAL_CODE', 'error', 'Enter a valid mobile number and referral code.');
+  end if;
+
+  -- Locate referrer strictly inside this restaurant
+  select r.referrer_phone into v_referrer
+  from public.customer_referrals r
+  where r.restaurant_id = p_restaurant_id and upper(r.referral_code) = v_code
+  limit 1;
+
+  if v_referrer is null then
+    select o.customer_phone into v_referrer
+    from public.orders o
+    where o.restaurant_id = p_restaurant_id
+      and public.compute_referral_code(v_rest.slug, o.customer_phone) = v_code
+    limit 1;
+  end if;
+
+  if v_referrer is null then
+    select t.customer_phone into v_referrer
+    from public.loyalty_transactions t
+    where t.restaurant_id = p_restaurant_id
+      and public.compute_referral_code(v_rest.slug, t.customer_phone) = v_code
+    limit 1;
+  end if;
+
+  if v_referrer is null then
+    return jsonb_build_object('valid', false, 'code', 'INVALID_REFERRAL_CODE', 'error', 'Referral code not found for this restaurant.');
+  end if;
+
+  v_referrer := right(regexp_replace(v_referrer, '[^0-9]', '', 'g'), 10);
+  if v_referrer = v_referee then
+    return jsonb_build_object('valid', false, 'code', 'SELF_REFERRAL_NOT_ALLOWED', 'error', 'You cannot use your own referral code.');
+  end if;
+
+  select count(*)::integer into v_prior_orders
+  from public.orders
+  where restaurant_id = p_restaurant_id
+    and status <> 'cancelled'
+    and right(regexp_replace(customer_phone, '[^0-9]', '', 'g'), 10) = v_referee;
+
+  select exists(
+    select 1 from public.customer_referrals
+    where restaurant_id = p_restaurant_id and referee_phone = v_referee
+  ) into v_existing_ref;
+
+  if v_prior_orders > 0 or v_existing_ref then
+    return jsonb_build_object('valid', false, 'code', 'REFERRAL_FIRST_ORDER_ONLY', 'error', 'Referral codes apply only to your first order at this restaurant.');
+  end if;
+
+  if coalesce(p_subtotal, 0) < coalesce(v_rest.referral_min_order, 249) then
+    return jsonb_build_object(
+      'valid', false,
+      'code', 'REFERRAL_MIN_ORDER_NOT_MET',
+      'error', 'Minimum order of ₹' || round(coalesce(v_rest.referral_min_order, 249), 0)::text || ' required to apply this referral code.'
+    );
+  end if;
+
+  return jsonb_build_object(
+    'valid', true,
+    'referralCode', v_code,
+    'referrerPhone', v_referrer,
+    'refereeDiscount', least(greatest(0, coalesce(p_subtotal, 0)), coalesce(v_rest.referral_referee_credit, 50)),
+    'referrerCredit', coalesce(v_rest.referral_referrer_credit, 50)
+  );
+end;
+$$;
+
+revoke all on function public.validate_public_referral_code(text, text, text, numeric) from public;
+grant execute on function public.validate_public_referral_code(text, text, text, numeric) to anon, authenticated;
+
+-- Atomic server-side ledger recording called immediately after place_public_order when loyalty_wallet is ON
+create or replace function public.apply_order_loyalty_and_referral(
+  p_order_id text,
+  p_restaurant_id text,
+  p_customer_phone text,
+  p_wallet_redeemed numeric default 0,
+  p_cashback_earned numeric default 0,
+  p_referral_code text default '',
+  p_referrer_phone text default '',
+  p_referee_discount numeric default 0,
+  p_referrer_credit numeric default 0
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_phone text;
+  v_referrer text;
+  v_balance numeric(18, 2);
+  v_redeem numeric(18, 2);
+  v_earn numeric(18, 2);
+  v_ref_bonus numeric(18, 2);
+  v_ref_disc numeric(18, 2);
+  v_ref_bal numeric(18, 2);
+  v_code text;
+begin
+  v_phone := right(regexp_replace(coalesce(p_customer_phone, ''), '[^0-9]', '', 'g'), 10);
+  v_referrer := right(regexp_replace(coalesce(p_referrer_phone, ''), '[^0-9]', '', 'g'), 10);
+  v_code := upper(regexp_replace(trim(coalesce(p_referral_code, '')), '[^A-Za-z0-9-]', '', 'g'));
+
+  if not exists (select 1 from public.orders where id = p_order_id and restaurant_id = p_restaurant_id) then
+    raise exception 'ORDER_NOT_FOUND: Order not found for restaurant.';
+  end if;
+
+  select greatest(0, round(coalesce(sum(amount), 0), 2))
+    into v_balance
+    from public.loyalty_transactions
+    where restaurant_id = p_restaurant_id and customer_phone = v_phone;
+
+  v_redeem := least(coalesce(v_balance, 0), greatest(0, round(coalesce(p_wallet_redeemed, 0), 2)));
+  if v_redeem > 0 then
+    v_balance := round(v_balance - v_redeem, 2);
+    insert into public.loyalty_transactions (restaurant_id, customer_phone, order_id, tx_type, amount, balance_after, note)
+    values (p_restaurant_id, v_phone, p_order_id, 'wallet_redeem', -v_redeem, v_balance, 'Redeemed on order ' || p_order_id);
+  end if;
+
+  v_earn := greatest(0, round(coalesce(p_cashback_earned, 0), 2));
+  if v_earn > 0 then
+    v_balance := round(v_balance + v_earn, 2);
+    insert into public.loyalty_transactions (restaurant_id, customer_phone, order_id, tx_type, amount, balance_after, note)
+    values (p_restaurant_id, v_phone, p_order_id, 'cashback_earn', v_earn, v_balance, 'Cashback earned on order ' || p_order_id);
+  end if;
+
+  v_ref_bonus := greatest(0, round(coalesce(p_referrer_credit, 0), 2));
+  v_ref_disc := greatest(0, round(coalesce(p_referee_discount, 0), 2));
+  if length(v_code) >= 5 and length(v_referrer) = 10 and v_referrer <> v_phone then
+    insert into public.customer_referrals (
+      restaurant_id, referral_code, referrer_phone, referee_phone, order_id, referrer_credit, referee_credit
+    ) values (
+      p_restaurant_id, v_code, v_referrer, v_phone, p_order_id, v_ref_bonus, v_ref_disc
+    )
+    on conflict (restaurant_id, referee_phone) do nothing;
+
+    if found then
+      update public.orders
+      set referral_code_used = v_code,
+          referral_discount = v_ref_disc
+      where id = p_order_id and restaurant_id = p_restaurant_id;
+
+      if v_ref_bonus > 0 then
+        select greatest(0, round(coalesce(sum(amount), 0), 2))
+          into v_ref_bal
+          from public.loyalty_transactions
+          where restaurant_id = p_restaurant_id and customer_phone = v_referrer;
+
+        insert into public.loyalty_transactions (restaurant_id, customer_phone, order_id, tx_type, amount, balance_after, note)
+        values (p_restaurant_id, v_referrer, p_order_id, 'referral_referrer_bonus', v_ref_bonus, round(coalesce(v_ref_bal, 0) + v_ref_bonus, 2), 'Referral bonus (' || v_code || ')');
+      end if;
+
+      if v_ref_disc > 0 then
+        insert into public.loyalty_transactions (restaurant_id, customer_phone, order_id, tx_type, amount, balance_after, note)
+        values (p_restaurant_id, v_phone, p_order_id, 'referral_referee_credit', 0, v_balance, 'Instant ₹' || round(v_ref_disc, 0)::text || ' referral discount (' || v_code || ')');
+      end if;
+    end if;
+  end if;
+
+  return jsonb_build_object('balanceAfter', v_balance, 'walletRedeemed', v_redeem, 'cashbackEarned', v_earn);
+end;
+$$;
+
+revoke all on function public.apply_order_loyalty_and_referral(text, text, text, numeric, numeric, text, text, numeric, numeric) from public;
+grant execute on function public.apply_order_loyalty_and_referral(text, text, text, numeric, numeric, text, text, numeric, numeric) to anon, authenticated;
+
+
+
+
+
+-- ============================================================================
+-- MODULE #16: Smart Coupons, Scheduled Happy Hour & Min-Cart Auto-Discounts
+-- ============================================================================
+
+alter table public.coupons
+  add column if not exists title text not null default '',
+  add column if not exists description text not null default '',
+  add column if not exists max_discount numeric(10, 2) not null default 0 check (max_discount >= 0),
+  add column if not exists is_auto_apply boolean not null default false,
+  add column if not exists is_happy_hour boolean not null default false,
+  add column if not exists happy_hour_start text not null default '',
+  add column if not exists happy_hour_end text not null default '',
+  add column if not exists active_days integer[] not null default array[0,1,2,3,4,5,6],
+  add column if not exists applicable_order_types text[] not null default array[]::text[],
+  add column if not exists usage_limit integer not null default 0 check (usage_limit >= 0),
+  add column if not exists usage_count integer not null default 0 check (usage_count >= 0),
+  add column if not exists starts_at timestamptz,
+  add column if not exists expires_at timestamptz,
+  add column if not exists priority integer not null default 0;
+
+alter table public.orders
+  add column if not exists applied_coupon_id text,
+  add column if not exists auto_discount_applied boolean not null default false,
+  add column if not exists applied_discount_label text not null default '';
+
+create index if not exists idx_coupons_restaurant_active
+  on public.coupons (restaurant_id, is_active, is_auto_apply, is_happy_hour);
+
+-- Ensure least-privilege access on public.coupons
+alter table public.coupons enable row level security;
+
+drop policy if exists "Public can read active coupons" on public.coupons;
+create policy "Public can read active coupons"
+  on public.coupons
+  for select
+  to anon, authenticated
+  using (is_active = true);
+
+drop policy if exists "Staff can manage own restaurant coupons" on public.coupons;
+create policy "Staff can manage own restaurant coupons"
+  on public.coupons
+  for all
+  to authenticated
+  using (
+    exists (
+      select 1 from public.restaurant_staff s
+      where s.user_id = auth.uid()
+        and (s.role = 'super_admin' or s.restaurant_id = coupons.restaurant_id)
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.restaurant_staff s
+      where s.user_id = auth.uid()
+        and (s.role = 'super_admin' or s.restaurant_id = coupons.restaurant_id)
+    )
+  );
+
+-- Atomic usage counter increment respecting usage_limit and restaurant scope
+create or replace function public.increment_coupon_usage_safe(
+  p_restaurant_id text,
+  p_coupon_id text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_updated public.coupons%rowtype;
+begin
+  update public.coupons
+  set usage_count = usage_count + 1
+  where id = p_coupon_id
+    and restaurant_id = p_restaurant_id
+    and is_active = true
+    and (usage_limit = 0 or usage_count < usage_limit)
+  returning * into v_updated;
+
+  if not found then
+    return jsonb_build_object(
+      'ok', false,
+      'code', 'COUPON_USAGE_LIMIT_REACHED'
+    );
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'couponId', v_updated.id,
+    'usageCount', v_updated.usage_count,
+    'usageLimit', v_updated.usage_limit
+  );
+end;
+$$;
+
+revoke all on function public.increment_coupon_usage_safe(text, text) from public;
+grant execute on function public.increment_coupon_usage_safe(text, text) to anon, authenticated;

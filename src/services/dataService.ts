@@ -23,6 +23,14 @@ import {
   validateAndCalculateCoupon,
 } from '@/src/lib/growth';
 import {
+  buildOffersOverview,
+  selectBestDiscount,
+} from '@/src/lib/couponsEngine';
+import type {
+  NextAutoDiscountHint,
+  PublicOfferSummary,
+} from '@/src/types';
+import {
   applyFeatureOverridesPatch,
   findMissingParentDependencies,
   findSoftDisabledChildren,
@@ -118,6 +126,16 @@ import {
   normalizeMaxBillSplits,
   summarizeOrderSplits,
 } from '@/src/lib/paymentSplits';
+import {
+  computeWalletBalance,
+  fromPaise,
+  generateDeterministicReferralCode,
+  normalizeLoyaltySettings,
+  normalizeReferralCode,
+  toPaise,
+  validateReferralApplication,
+  type LoyaltySettings,
+} from '@/src/lib/loyaltyWallet';
 import type {
   BillingStatus,
   BulkMenuImportItem,
@@ -127,8 +145,15 @@ import type {
   Coupon,
   CouponDiscountType,
   CreateRestaurantInput,
+  AddressLabel,
+  CustomerFavorite,
   CustomerFeedback,
+  CustomerLoyaltySummary,
+  CustomerProfileOrderSummary,
+  CustomerReferral,
+  CustomerSavedAddress,
   DataMode,
+  LoyaltyTransaction,
   MenuItem,
   MenuItemAddon,
   MenuItemVariant,
@@ -142,6 +167,8 @@ import type {
   PaymentStatus,
   PlanTier,
   PlatformData,
+  ReconciledReorderItem,
+  ReconcileReorderResult,
   Restaurant,
   RestaurantTable,
   SplitMode,
@@ -492,7 +519,28 @@ function migratePlatformData(raw: PlatformData): PlatformData {
   });
 
   const coupons: Coupon[] = Array.isArray(raw.coupons)
-    ? raw.coupons
+    ? raw.coupons.map((c) => ({
+        ...c,
+        title: typeof c.title === 'string' ? c.title : '',
+        description: typeof c.description === 'string' ? c.description : '',
+        maxDiscount: Number.isFinite(Number(c.maxDiscount)) ? Math.max(0, Number(c.maxDiscount)) : 0,
+        isAutoApply: Boolean(c.isAutoApply ?? false),
+        isHappyHour: Boolean(c.isHappyHour ?? false),
+        happyHourStart: typeof c.happyHourStart === 'string' ? c.happyHourStart : '',
+        happyHourEnd: typeof c.happyHourEnd === 'string' ? c.happyHourEnd : '',
+        activeDays:
+          Array.isArray(c.activeDays) && c.activeDays.length > 0
+            ? c.activeDays
+            : [0, 1, 2, 3, 4, 5, 6],
+        applicableOrderTypes: Array.isArray(c.applicableOrderTypes)
+          ? c.applicableOrderTypes
+          : [],
+        usageLimit: Number.isFinite(Number(c.usageLimit)) ? Math.max(0, Math.floor(Number(c.usageLimit))) : 0,
+        usageCount: Number.isFinite(Number(c.usageCount)) ? Math.max(0, Math.floor(Number(c.usageCount))) : 0,
+        startsAt: c.startsAt ?? null,
+        expiresAt: c.expiresAt ?? null,
+        priority: Number.isFinite(Number(c.priority)) ? Math.floor(Number(c.priority)) : 0,
+      }))
     : seed.coupons ?? [];
 
   const customerFeedback: CustomerFeedback[] = Array.isArray(raw.customerFeedback)
@@ -533,6 +581,60 @@ function migratePlatformData(raw: PlatformData): PlatformData {
       )
     : [];
 
+  const existingSavedAddresses: CustomerSavedAddress[] = Array.isArray(raw.customerSavedAddresses)
+    ? raw.customerSavedAddresses
+    : [];
+  const existingAddressIds = new Set(existingSavedAddresses.map((a) => a.id));
+  const customerSavedAddresses: CustomerSavedAddress[] = [...existingSavedAddresses];
+  for (const seedAddr of seed.customerSavedAddresses ?? []) {
+    if (!existingAddressIds.has(seedAddr.id)) {
+      customerSavedAddresses.push(seedAddr);
+      existingAddressIds.add(seedAddr.id);
+    }
+  }
+
+  const existingFavorites: CustomerFavorite[] = Array.isArray(raw.customerFavorites)
+    ? raw.customerFavorites
+    : [];
+  const existingFavKeys = new Set(
+    existingFavorites.map((f) => `${f.restaurantId}:${f.customerPhone}:${f.menuItemId}`)
+  );
+  const customerFavorites: CustomerFavorite[] = [...existingFavorites];
+  for (const seedFav of seed.customerFavorites ?? []) {
+    const k = `${seedFav.restaurantId}:${seedFav.customerPhone}:${seedFav.menuItemId}`;
+    if (!existingFavKeys.has(k)) {
+      customerFavorites.push(seedFav);
+      existingFavKeys.add(k);
+    }
+  }
+
+  const existingLoyaltyTxs: LoyaltyTransaction[] = Array.isArray(raw.loyaltyTransactions)
+    ? raw.loyaltyTransactions
+    : [];
+  const existingLoyaltyTxIds = new Set(existingLoyaltyTxs.map((t) => t.id));
+  const loyaltyTransactions: LoyaltyTransaction[] = [...existingLoyaltyTxs];
+  for (const seedTx of seed.loyaltyTransactions ?? []) {
+    if (!existingLoyaltyTxIds.has(seedTx.id)) {
+      loyaltyTransactions.push(seedTx);
+      existingLoyaltyTxIds.add(seedTx.id);
+    }
+  }
+
+  const existingReferrals: CustomerReferral[] = Array.isArray(raw.customerReferrals)
+    ? raw.customerReferrals
+    : [];
+  const existingRefKeys = new Set(
+    existingReferrals.map((r) => `${r.restaurantId}:${r.refereePhone}`)
+  );
+  const customerReferrals: CustomerReferral[] = [...existingReferrals];
+  for (const seedRef of seed.customerReferrals ?? []) {
+    const k = `${seedRef.restaurantId}:${seedRef.refereePhone}`;
+    if (!existingRefKeys.has(k)) {
+      customerReferrals.push(seedRef);
+      existingRefKeys.add(k);
+    }
+  }
+
   return {
     ...raw,
     restaurants,
@@ -544,6 +646,10 @@ function migratePlatformData(raw: PlatformData): PlatformData {
     tenantFeatureOverrides,
     superadminAuditLogs,
     orderPaymentSplits,
+    customerSavedAddresses,
+    customerFavorites,
+    loyaltyTransactions,
+    customerReferrals,
   };
 }
 
@@ -1069,7 +1175,18 @@ export const dataService = {
       paymentMethod: PaymentMethod;
       upiRef?: string;
       couponCode?: string;
+      couponsAutoDiscountsEnabled?: boolean;
+      referralCode?: string;
+      referralDiscount?: number;
       loyaltyRedeemed?: number;
+      loyaltyWalletEnabled?: boolean;
+      loyaltyServerMeta?: {
+        loyaltyRedeemed: number;
+        loyaltyEarned: number;
+        referralCodeUsed?: string;
+        referralDiscount: number;
+        referrerCredit?: number;
+      };
       isScheduled?: boolean;
       scheduledFor?: string;
       pickupCodeOverride?: string;
@@ -1133,21 +1250,145 @@ export const dataService = {
         }
       }
     }
+    const loyaltyWalletFeature = resolveEffectiveFeature(
+      'loyalty_wallet',
+      restaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+    );
+    const loyaltyWalletEnabled =
+      params.loyaltyWalletEnabled !== undefined
+        ? params.loyaltyWalletEnabled
+        : loyaltyWalletFeature.effective;
+    const requestedRefCode = normalizeReferralCode(params.referralCode);
+    const requestedRedeem = Math.max(0, Number(params.loyaltyRedeemed ?? 0) || 0);
+
+    if (!loyaltyWalletEnabled && (requestedRedeem > 0 || requestedRefCode.length > 0)) {
+      throw new Error(
+        'Loyalty Wallet & Referral Credits are currently disabled for this restaurant.'
+      );
+    }
+
+    const couponsFeature = resolveEffectiveFeature(
+      'coupons_auto_discounts',
+      restaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+    );
+    const couponsAutoDiscountsEnabled =
+      params.couponsAutoDiscountsEnabled !== undefined
+        ? params.couponsAutoDiscountsEnabled
+        : couponsFeature.effective;
+    if (!couponsAutoDiscountsEnabled && params.couponCode && params.couponCode.trim()) {
+      throw new Error(
+        'Smart Coupons & Auto-Discounts are currently disabled for this restaurant.'
+      );
+    }
+
+    const loyaltySettings = normalizeLoyaltySettings(restaurant);
+    const cleanPhone = sanitizeIndianPhone(params.customerPhone) || params.customerPhone;
+    const scopedTxs = (data.loyaltyTransactions ?? []).filter(
+      (t) => t.restaurantId === restaurant.id && t.customerPhone === cleanPhone
+    );
     const loyaltyPct =
-      restaurant.loyaltyEnabled === false ? 0 : restaurant.loyaltyPercent ?? 5;
+      !loyaltyWalletEnabled || !loyaltySettings.loyaltyEnabled
+        ? 0
+        : loyaltySettings.loyaltyPercent;
     const customerProfile = getCustomerProfileByPhone(
       data.orders,
       restaurant.id,
       params.customerPhone,
       loyaltyPct
     );
+    const availableLoyaltyBalance = !loyaltyWalletEnabled
+      ? 0
+      : scopedTxs.length > 0
+        ? computeWalletBalance(scopedTxs)
+        : customerProfile?.loyaltyBalance ?? 0;
+
+    // Resolve referral discount strictly inside this restaurant
+    let appliedReferralCode: string | undefined;
+    let appliedReferralDiscount = 0;
+    let matchedReferrerPhone: string | undefined;
+    let appliedReferrerCredit = 0;
+    if (loyaltyWalletEnabled && requestedRefCode) {
+      const estSubtotal = roundCurrency(
+        cartItems.reduce((s, c) => s + Number(c.price) * c.qty, 0)
+      );
+      const existingRefs = data.customerReferrals ?? [];
+      const refFromTable = existingRefs.find(
+        (r) =>
+          r.restaurantId === restaurant.id &&
+          normalizeReferralCode(r.referralCode) === requestedRefCode
+      );
+      let candidateReferrer: string | null = refFromTable?.referrerPhone ?? null;
+      if (!candidateReferrer) {
+        const knownPhones = new Set<string>();
+        for (const o of data.orders) {
+          if (o.restaurantId === restaurant.id) {
+            const p = sanitizeIndianPhone(o.customerPhone);
+            if (p) knownPhones.add(p);
+          }
+        }
+        for (const t of data.loyaltyTransactions ?? []) {
+          if (t.restaurantId === restaurant.id) {
+            const p = sanitizeIndianPhone(t.customerPhone);
+            if (p) knownPhones.add(p);
+          }
+        }
+        for (const p of knownPhones) {
+          if (generateDeterministicReferralCode(restaurant.slug, p) === requestedRefCode) {
+            candidateReferrer = p;
+            break;
+          }
+        }
+      }
+      const priorOrderCount = data.orders.filter(
+        (o) =>
+          o.restaurantId === restaurant.id &&
+          o.status !== 'cancelled' &&
+          sanitizeIndianPhone(o.customerPhone) === cleanPhone
+      ).length;
+      const alreadyReferred = existingRefs.some(
+        (r) => r.restaurantId === restaurant.id && r.refereePhone === cleanPhone
+      );
+
+      if (params.loyaltyServerMeta?.referralCodeUsed) {
+        appliedReferralCode = params.loyaltyServerMeta.referralCodeUsed;
+        appliedReferralDiscount = Math.max(0, params.loyaltyServerMeta.referralDiscount);
+        matchedReferrerPhone = candidateReferrer ?? undefined;
+        appliedReferrerCredit = params.loyaltyServerMeta.referrerCredit ?? loyaltySettings.referralReferrerCredit;
+      } else {
+        const refCheck = validateReferralApplication({
+          restaurant: { ...restaurant, ...loyaltySettings },
+          referralCode: requestedRefCode,
+          referrerPhone: candidateReferrer,
+          refereePhone: cleanPhone,
+          subtotal: estSubtotal,
+          refereePriorOrderCount: priorOrderCount,
+          existingReferralForReferee: alreadyReferred,
+        });
+        if (!refCheck.valid) {
+          throw new Error(refCheck.error);
+        }
+        appliedReferralCode = refCheck.referralCode;
+        appliedReferralDiscount = refCheck.refereeDiscount;
+        matchedReferrerPhone = refCheck.referrerPhone;
+        appliedReferrerCredit = refCheck.referrerCredit;
+      }
+    }
 
     const validated = validateAndPriceOrder({
       restaurant,
       menuItems: data.menuItems,
       coupons: data.coupons ?? [],
       tables: data.tables ?? [],
-      availableLoyaltyBalance: customerProfile?.loyaltyBalance ?? 0,
+      availableLoyaltyBalance,
+      maxRedemptionPercent: loyaltyWalletEnabled
+        ? loyaltySettings.loyaltyMaxRedemptionPercent
+        : undefined,
+      referralDiscount: appliedReferralDiscount,
+      referralCodeUsed: appliedReferralCode,
+      loyaltyEnabledByFlag: loyaltyWalletEnabled,
+      couponsAutoDiscountsEnabled,
       request: {
         orderId: params.orderId,
         restaurantId: restaurant.id,
@@ -1163,7 +1404,10 @@ export const dataService = {
         paymentMethod: params.paymentMethod,
         upiRef: params.upiRef,
         couponCode: params.couponCode,
-        loyaltyRedeemed: params.loyaltyRedeemed ?? 0,
+        referralCode: appliedReferralCode,
+        loyaltyRedeemed: params.loyaltyServerMeta
+          ? Math.min(requestedRedeem, params.loyaltyServerMeta.loyaltyRedeemed)
+          : requestedRedeem,
         isScheduled: params.orderType === 'pickup' ? Boolean(params.isScheduled) : false,
         scheduledFor:
           params.orderType === 'pickup' && params.isScheduled
@@ -1187,6 +1431,7 @@ export const dataService = {
           : validated.pickupCode || generatePickupCode()
         : undefined;
 
+    const nowIso = new Date().toISOString();
     const order: Order = {
       id: validated.orderId || generateDraftOrderId(),
       restaurantId: validated.restaurantId,
@@ -1213,8 +1458,14 @@ export const dataService = {
       gstAmount: validated.gstAmount,
       grandTotal: validated.grandTotal,
       couponCode: validated.couponCode,
+      appliedCouponId: validated.appliedCouponId,
+      autoDiscountApplied: validated.autoDiscountApplied,
+      appliedDiscountLabel: validated.appliedDiscountLabel,
       discountAmount:
         validated.discountAmount > 0 ? validated.discountAmount : undefined,
+      referralCodeUsed: validated.referralCodeUsed,
+      referralDiscount:
+        validated.referralDiscount > 0 ? validated.referralDiscount : undefined,
       loyaltyRedeemed:
         validated.loyaltyRedeemed > 0 ? validated.loyaltyRedeemed : undefined,
       loyaltyEarned:
@@ -1224,12 +1475,111 @@ export const dataService = {
       paymentStatus: validated.paymentStatus,
       upiRef: validated.upiRef,
       publicBillToken: generatePublicBillToken(),
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
+
+    // Persist matching loyalty wallet ledger rows & referral row in Local Mode
+    const nextLoyaltyTxs = [...(data.loyaltyTransactions ?? [])];
+    const nextReferrals = [...(data.customerReferrals ?? [])];
+    if (loyaltyWalletEnabled) {
+      let runningPaise = toPaise(availableLoyaltyBalance);
+      const redeemedAmt = order.loyaltyRedeemed ?? 0;
+      if (redeemedAmt > 0) {
+        const redeemPaise = Math.min(runningPaise, toPaise(redeemedAmt));
+        if (redeemPaise > 0) {
+          runningPaise -= redeemPaise;
+          nextLoyaltyTxs.unshift({
+            id: generateId('ltx_r'),
+            restaurantId: restaurant.id,
+            customerPhone: cleanPhone,
+            orderId: order.id,
+            txType: 'wallet_redeem',
+            amount: -fromPaise(redeemPaise),
+            balanceAfter: fromPaise(runningPaise),
+            note: `Redeemed on order ${order.id}`,
+            createdAt: nowIso,
+          });
+        }
+      }
+      const earnedAmt = order.loyaltyEarned ?? 0;
+      if (earnedAmt > 0) {
+        runningPaise += toPaise(earnedAmt);
+        nextLoyaltyTxs.unshift({
+          id: generateId('ltx_e'),
+          restaurantId: restaurant.id,
+          customerPhone: cleanPhone,
+          orderId: order.id,
+          txType: 'cashback_earn',
+          amount: earnedAmt,
+          balanceAfter: fromPaise(runningPaise),
+          note: `Cashback earned on order ${order.id}`,
+          createdAt: nowIso,
+        });
+      }
+      if (
+        order.referralCodeUsed &&
+        matchedReferrerPhone &&
+        matchedReferrerPhone !== cleanPhone
+      ) {
+        const alreadyRecorded = nextReferrals.some(
+          (r) => r.restaurantId === restaurant.id && r.refereePhone === cleanPhone
+        );
+        if (!alreadyRecorded) {
+          nextReferrals.unshift({
+            id: generateId('ref'),
+            restaurantId: restaurant.id,
+            referralCode: order.referralCodeUsed,
+            referrerPhone: matchedReferrerPhone,
+            refereePhone: cleanPhone,
+            orderId: order.id,
+            referrerCredit: appliedReferrerCredit,
+            refereeCredit: order.referralDiscount ?? 0,
+            createdAt: nowIso,
+          });
+          if (appliedReferrerCredit > 0) {
+            const refBalPaise = toPaise(
+              computeWalletBalance(
+                nextLoyaltyTxs.filter(
+                  (t) =>
+                    t.restaurantId === restaurant.id &&
+                    t.customerPhone === matchedReferrerPhone
+                )
+              )
+            );
+            nextLoyaltyTxs.unshift({
+              id: generateId('ltx_rb'),
+              restaurantId: restaurant.id,
+              customerPhone: matchedReferrerPhone,
+              orderId: order.id,
+              txType: 'referral_referrer_bonus',
+              amount: appliedReferrerCredit,
+              balanceAfter: fromPaise(refBalPaise + toPaise(appliedReferrerCredit)),
+              note: `Referral bonus (${order.referralCodeUsed})`,
+              createdAt: nowIso,
+            });
+          }
+          if ((order.referralDiscount ?? 0) > 0) {
+            nextLoyaltyTxs.unshift({
+              id: generateId('ltx_rf'),
+              restaurantId: restaurant.id,
+              customerPhone: cleanPhone,
+              orderId: order.id,
+              txType: 'referral_referee_credit',
+              amount: 0,
+              balanceAfter: fromPaise(runningPaise),
+              note: `Instant ₹${order.referralDiscount} referral discount (${order.referralCodeUsed})`,
+              createdAt: nowIso,
+            });
+          }
+        }
+      }
+    }
 
     const nextData: PlatformData = {
       ...data,
       orders: [order, ...data.orders],
+      loyaltyTransactions: nextLoyaltyTxs,
+      customerReferrals: nextReferrals,
     };
     const nextCarts = setCartForRestaurant(carts, restaurant.id, []);
 
@@ -1262,6 +1612,8 @@ export const dataService = {
       status?: OrderStatus;
       isScheduled?: boolean;
       scheduledFor?: string;
+      couponCode?: string;
+      couponsAutoDiscountsEnabled?: boolean;
       paymentSplits?: Array<{
         label: string;
         paymentMethod: SplitPaymentMethod;
@@ -1321,8 +1673,26 @@ export const dataService = {
     const subtotal = roundCurrency(
       isolatedItems.reduce((sum, item) => sum + item.price * item.qty, 0)
     );
+    const posCouponsFeature = resolveEffectiveFeature(
+      'coupons_auto_discounts',
+      restaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+    );
+    const posCouponsEnabled =
+      params.couponsAutoDiscountsEnabled !== undefined
+        ? params.couponsAutoDiscountsEnabled
+        : posCouponsFeature.effective;
+    const posDiscount = posCouponsEnabled
+      ? selectBestDiscount({
+          coupons: (data.coupons ?? []).filter((c) => c.restaurantId === restaurant.id),
+          manualCode: params.couponCode || undefined,
+          orderType: params.orderType,
+          subtotal,
+        })
+      : null;
     const bill = calculateBill({
       subtotal,
+      discountAmount: posDiscount?.discountAmount ?? 0,
       deliveryFee: restaurant.deliveryFee,
       freeDeliveryAbove: restaurant.freeDeliveryAbove,
       packagingFee: restaurant.packagingFee,
@@ -1394,6 +1764,12 @@ export const dataService = {
         (bill.serviceChargeAmount ?? 0) > 0 ? bill.serviceChargeAmount : undefined,
       gstAmount: bill.gstAmount,
       grandTotal: bill.grandTotal,
+      couponCode: posDiscount?.appliedCoupon?.code,
+      appliedCouponId: posDiscount?.appliedCoupon?.id,
+      autoDiscountApplied: posDiscount?.autoDiscountApplied || undefined,
+      appliedDiscountLabel: posDiscount?.appliedDiscountLabel || undefined,
+      discountAmount:
+        (posDiscount?.discountAmount ?? 0) > 0 ? posDiscount?.discountAmount : undefined,
       status: params.status ?? 'accepted',
       paymentMethod: params.paymentMethod,
       paymentStatus: params.paymentStatus,
@@ -1492,9 +1868,22 @@ export const dataService = {
     restaurantId: string,
     input: {
       code: string;
+      title?: string;
+      description?: string;
       discountType: CouponDiscountType;
       value: number;
+      maxDiscount?: number;
       minOrderAmount: number;
+      isAutoApply?: boolean;
+      isHappyHour?: boolean;
+      happyHourStart?: string;
+      happyHourEnd?: string;
+      activeDays?: number[];
+      applicableOrderTypes?: OrderType[];
+      usageLimit?: number;
+      startsAt?: string | null;
+      expiresAt?: string | null;
+      priority?: number;
       isActive: boolean;
     }
   ): PlatformData {
@@ -1502,12 +1891,31 @@ export const dataService = {
       id: generateId('cpn'),
       restaurantId,
       code: normalizeCouponCode(input.code),
+      title: input.title?.trim() ?? '',
+      description: input.description?.trim() ?? '',
       discountType: input.discountType,
       value:
         input.discountType === 'percent'
           ? Math.max(1, Math.min(100, roundCurrency(input.value)))
           : Math.max(1, roundCurrency(input.value)),
+      maxDiscount: Math.max(0, roundCurrency(input.maxDiscount ?? 0)),
       minOrderAmount: Math.max(0, roundCurrency(input.minOrderAmount)),
+      isAutoApply: Boolean(input.isAutoApply ?? false),
+      isHappyHour: Boolean(input.isHappyHour ?? false),
+      happyHourStart: input.happyHourStart ?? '',
+      happyHourEnd: input.happyHourEnd ?? '',
+      activeDays:
+        Array.isArray(input.activeDays) && input.activeDays.length > 0
+          ? input.activeDays
+          : [0, 1, 2, 3, 4, 5, 6],
+      applicableOrderTypes: Array.isArray(input.applicableOrderTypes)
+        ? input.applicableOrderTypes
+        : [],
+      usageLimit: Math.max(0, Math.floor(Number(input.usageLimit ?? 0))),
+      usageCount: 0,
+      startsAt: input.startsAt ?? null,
+      expiresAt: input.expiresAt ?? null,
+      priority: Math.floor(Number(input.priority ?? 0)),
       isActive: Boolean(input.isActive),
       createdAt: new Date().toISOString(),
     };
@@ -1874,6 +2282,30 @@ export const dataService = {
         selectedVariant: orderItem.selectedVariant,
         selectedAddons: orderItem.selectedAddons,
         cookingNote: orderItem.cookingNote,
+      });
+    }
+    return nextCarts;
+  },
+
+  applyReconciledReorderToCart(
+    carts: CartByRestaurant,
+    restaurantId: string,
+    reconciledItems: ReconciledReorderItem[],
+    menuItems: MenuItem[]
+  ): CartByRestaurant {
+    const menuById = new Map(
+      menuItems.filter((m) => m.restaurantId === restaurantId).map((m) => [m.id, m])
+    );
+    let nextCarts = carts;
+    for (const item of reconciledItems) {
+      const liveItem = menuById.get(item.menuItemId);
+      if (!liveItem) continue;
+      nextCarts = this.addCustomizedCartItem(nextCarts, restaurantId, liveItem, {
+        unitPrice: item.unitPrice,
+        qty: item.qty,
+        selectedVariant: item.selectedVariant,
+        selectedAddons: item.selectedAddons,
+        cookingNote: item.cookingNote,
       });
     }
     return nextCarts;
@@ -2364,7 +2796,11 @@ export const dataService = {
       paymentMethod: PaymentMethod;
       upiRef?: string;
       couponCode?: string;
+      couponsAutoDiscountsEnabled?: boolean;
+      referralCode?: string;
+      referralDiscount?: number;
       loyaltyRedeemed?: number;
+      loyaltyWalletEnabled?: boolean;
       isScheduled?: boolean;
       scheduledFor?: string;
     }
@@ -2403,15 +2839,43 @@ export const dataService = {
         throw new Error('QR Code Dine-In ordering is currently disabled for this restaurant.');
       }
     }
+    const loyaltyWalletFeature = resolveEffectiveFeature(
+      'loyalty_wallet',
+      restaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+    );
+    const loyaltyWalletEnabled =
+      params.loyaltyWalletEnabled !== undefined
+        ? params.loyaltyWalletEnabled
+        : loyaltyWalletFeature.effective;
+    const requestedReferralCode = normalizeReferralCode(params.referralCode);
+    const requestedRedeem = Math.max(0, Number(params.loyaltyRedeemed ?? 0) || 0);
+    if (!loyaltyWalletEnabled && (requestedRedeem > 0 || requestedReferralCode.length > 0)) {
+      throw new Error(
+        'Loyalty Wallet & Referral Credits are currently disabled for this restaurant.'
+      );
+    }
+    const loyaltySettings = normalizeLoyaltySettings(restaurant);
+    const cleanPhone = sanitizeIndianPhone(params.customerPhone) || params.customerPhone;
     const cartItems = getCartForRestaurant(carts, restaurant.id);
     const loyaltyPct =
-      restaurant.loyaltyEnabled === false ? 0 : restaurant.loyaltyPercent ?? 5;
+      !loyaltyWalletEnabled || !loyaltySettings.loyaltyEnabled
+        ? 0
+        : loyaltySettings.loyaltyPercent;
     const customerProfile = getCustomerProfileByPhone(
       data.orders,
       restaurant.id,
       params.customerPhone,
       loyaltyPct
     );
+    const scopedTxs = (data.loyaltyTransactions ?? []).filter(
+      (t) => t.restaurantId === restaurant.id && t.customerPhone === cleanPhone
+    );
+    const availableLoyaltyBalance = !loyaltyWalletEnabled
+      ? 0
+      : scopedTxs.length > 0
+        ? computeWalletBalance(scopedTxs)
+        : customerProfile?.loyaltyBalance ?? 0;
 
     const client = getSupabaseClient();
 
@@ -2434,12 +2898,34 @@ export const dataService = {
             ]
           : [];
 
+    const couponsFeature = resolveEffectiveFeature(
+      'coupons_auto_discounts',
+      restaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, restaurant.id)
+    );
+    const couponsAutoDiscountsEnabled =
+      params.couponsAutoDiscountsEnabled !== undefined
+        ? params.couponsAutoDiscountsEnabled
+        : couponsFeature.effective;
+    if (!couponsAutoDiscountsEnabled && params.couponCode && params.couponCode.trim()) {
+      throw new Error(
+        'Smart Coupons & Auto-Discounts are currently disabled for this restaurant.'
+      );
+    }
+
     const clientValidated = validateAndPriceOrder({
       restaurant,
       menuItems: data.menuItems,
       coupons: data.coupons ?? [],
       tables: tablesForLocalCheck,
-      availableLoyaltyBalance: customerProfile?.loyaltyBalance ?? 0,
+      availableLoyaltyBalance,
+      maxRedemptionPercent: loyaltyWalletEnabled
+        ? loyaltySettings.loyaltyMaxRedemptionPercent
+        : undefined,
+      referralDiscount: loyaltyWalletEnabled ? params.referralDiscount ?? 0 : 0,
+      referralCodeUsed: loyaltyWalletEnabled && requestedReferralCode ? requestedReferralCode : undefined,
+      loyaltyEnabledByFlag: loyaltyWalletEnabled,
+      couponsAutoDiscountsEnabled,
       request: {
         orderId: params.orderId,
         restaurantId: restaurant.id,
@@ -2455,7 +2941,8 @@ export const dataService = {
         paymentMethod: params.paymentMethod,
         upiRef: params.upiRef,
         couponCode: params.couponCode,
-        loyaltyRedeemed: params.loyaltyRedeemed ?? 0,
+        referralCode: requestedReferralCode || undefined,
+        loyaltyRedeemed: requestedRedeem,
         isScheduled: params.orderType === 'pickup' ? Boolean(params.isScheduled) : false,
         scheduledFor:
           params.orderType === 'pickup' && params.isScheduled
@@ -2494,7 +2981,9 @@ export const dataService = {
       paymentMethod: clientValidated.paymentMethod,
       upiRef: clientValidated.upiRef,
       couponCode: clientValidated.couponCode,
+      referralCode: requestedReferralCode || undefined,
       loyaltyRedeemed: clientValidated.loyaltyRedeemed,
+      redeemLoyaltyPoints: clientValidated.loyaltyRedeemed,
       submittedDeliveryFee: clientValidated.deliveryFee,
       submittedGrandTotal: clientValidated.grandTotal,
       items: cartItems.map((c) => ({
@@ -2514,7 +3003,19 @@ export const dataService = {
         body: JSON.stringify(apiPayload),
       });
       const json = (await response.json().catch(() => null)) as
-        | { mode?: string; order?: Order; pickupCode?: string; error?: string }
+        | {
+            mode?: string;
+            order?: Order;
+            pickupCode?: string;
+            loyalty?: {
+              loyaltyRedeemed: number;
+              loyaltyEarned: number;
+              referralCodeUsed?: string;
+              referralDiscount: number;
+              referrerCredit?: number;
+            };
+            error?: string;
+          }
         | null;
 
       if (!response.ok) {
@@ -2539,13 +3040,19 @@ export const dataService = {
       if (!client) {
         return this.placeOrder(data, carts, {
           ...params,
+          couponsAutoDiscountsEnabled,
+          loyaltyWalletEnabled,
+          loyaltyServerMeta: json?.loyalty,
           pickupCodeOverride: json?.pickupCode,
         });
       }
     }
 
     if (!client) {
-      return this.placeOrder(data, carts, params);
+      return this.placeOrder(data, carts, {
+        ...params,
+        couponsAutoDiscountsEnabled,
+      });
     }
 
     // Fallback when called outside browser fetch context in Live Cloud mode:
@@ -2611,6 +3118,8 @@ export const dataService = {
       status?: OrderStatus;
       isScheduled?: boolean;
       scheduledFor?: string;
+      couponCode?: string;
+      couponsAutoDiscountsEnabled?: boolean;
       paymentSplits?: Array<{
         label: string;
         paymentMethod: SplitPaymentMethod;
@@ -3986,6 +4495,534 @@ export const dataService = {
     };
     this.savePlatformData(nextData);
     return nextData;
+  },
+
+  // ── Module #14: Quick Reorder, Saved Address Book & Favourites ─────────────
+  async fetchCustomerQuickProfile(
+    restaurantId: string,
+    phone: string
+  ): Promise<{
+    phone: string;
+    recentOrders: CustomerProfileOrderSummary[];
+    savedAddresses: CustomerSavedAddress[];
+    favoriteItemIds: string[];
+  }> {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/customer-profile?phone=${encodeURIComponent(phone)}`,
+      { cache: 'no-store' }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      phone?: string;
+      recentOrders?: CustomerProfileOrderSummary[];
+      savedAddresses?: CustomerSavedAddress[];
+      favoriteItemIds?: string[];
+      error?: string;
+      code?: string;
+    } | null;
+    if (!res.ok) {
+      const err = new Error(json?.error || 'Could not load saved profile.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = json?.code;
+      throw err;
+    }
+    return {
+      phone: json?.phone ?? phone,
+      recentOrders: Array.isArray(json?.recentOrders) ? json!.recentOrders : [],
+      savedAddresses: Array.isArray(json?.savedAddresses) ? json!.savedAddresses : [],
+      favoriteItemIds: Array.isArray(json?.favoriteItemIds) ? json!.favoriteItemIds : [],
+    };
+  },
+
+  async saveCustomerSavedAddress(
+    restaurantId: string,
+    params: {
+      phone: string;
+      id?: string;
+      label: AddressLabel;
+      addressLine: string;
+      landmark?: string;
+      pincode?: string;
+      isDefault?: boolean;
+    }
+  ): Promise<{ address: CustomerSavedAddress; savedAddresses: CustomerSavedAddress[] }> {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/customer-profile/addresses`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      address?: CustomerSavedAddress;
+      savedAddresses?: CustomerSavedAddress[];
+      error?: string;
+      code?: string;
+    } | null;
+    if (!res.ok || !json?.address) {
+      const err = new Error(json?.error || 'Could not save address.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = json?.code;
+      throw err;
+    }
+    return {
+      address: json.address,
+      savedAddresses: Array.isArray(json.savedAddresses) ? json.savedAddresses : [],
+    };
+  },
+
+  async deleteCustomerSavedAddress(
+    restaurantId: string,
+    addressId: string,
+    phone: string
+  ): Promise<CustomerSavedAddress[]> {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/customer-profile/addresses/${encodeURIComponent(addressId)}?phone=${encodeURIComponent(phone)}`,
+      { method: 'DELETE' }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      savedAddresses?: CustomerSavedAddress[];
+      error?: string;
+      code?: string;
+    } | null;
+    if (!res.ok) {
+      const err = new Error(json?.error || 'Could not delete address.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = json?.code;
+      throw err;
+    }
+    return Array.isArray(json?.savedAddresses) ? json!.savedAddresses : [];
+  },
+
+  async toggleCustomerFavorite(
+    restaurantId: string,
+    phone: string,
+    menuItemId: string
+  ): Promise<{ favorited: boolean; favoriteItemIds: string[] }> {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/customer-profile/favorites/toggle`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, menuItemId }),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      favorited?: boolean;
+      favoriteItemIds?: string[];
+      error?: string;
+      code?: string;
+    } | null;
+    if (!res.ok) {
+      const err = new Error(json?.error || 'Could not update favourite.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = json?.code;
+      throw err;
+    }
+    return {
+      favorited: Boolean(json?.favorited),
+      favoriteItemIds: Array.isArray(json?.favoriteItemIds) ? json!.favoriteItemIds : [],
+    };
+  },
+
+  async reconcileCustomerReorder(
+    restaurantId: string,
+    phone: string,
+    orderId: string
+  ): Promise<ReconcileReorderResult & { orderId: string }> {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/customer-profile/reorder`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, orderId }),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as (ReconcileReorderResult & {
+      orderId?: string;
+      error?: string;
+      code?: string;
+    }) | null;
+    if (!res.ok) {
+      const err = new Error(json?.error || 'Could not reorder items.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = json?.code;
+      throw err;
+    }
+    return {
+      orderId: json?.orderId ?? orderId,
+      itemsToAdd: Array.isArray(json?.itemsToAdd) ? json!.itemsToAdd : [],
+      skippedItems: Array.isArray(json?.skippedItems) ? json!.skippedItems : [],
+      priceChanged: Boolean(json?.priceChanged),
+    };
+  },
+
+  async fetchCustomerLoyaltySummary(
+    restaurantId: string,
+    phone: string
+  ): Promise<CustomerLoyaltySummary> {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/loyalty?phone=${encodeURIComponent(phone)}`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    const json = (await res.json().catch(() => null)) as (CustomerLoyaltySummary & {
+      error?: string;
+      code?: string;
+    }) | null;
+    if (!res.ok) {
+      const err = new Error(json?.error || 'Could not load loyalty wallet.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = json?.code;
+      throw err;
+    }
+    return {
+      phone: json?.phone ?? phone,
+      balance: Number(json?.balance ?? 0),
+      referralCode: json?.referralCode ?? '',
+      totalReferrals: Number(json?.totalReferrals ?? 0),
+      totalReferralEarned: Number(json?.totalReferralEarned ?? 0),
+      loyaltyEnabled: json?.loyaltyEnabled !== false,
+      loyaltyPercent: Number(json?.loyaltyPercent ?? 5),
+      maxRedemptionPercent: Number(json?.maxRedemptionPercent ?? 30),
+      referralEnabled: json?.referralEnabled !== false,
+      referralReferrerCredit: Number(json?.referralReferrerCredit ?? 50),
+      referralRefereeCredit: Number(json?.referralRefereeCredit ?? 50),
+      referralMinOrder: Number(json?.referralMinOrder ?? 249),
+      recentTransactions: Array.isArray(json?.recentTransactions)
+        ? json!.recentTransactions
+        : [],
+    };
+  },
+
+  async validateReferralCode(
+    restaurantId: string,
+    payload: { phone: string; referralCode: string; subtotal: number }
+  ): Promise<
+    | {
+        valid: true;
+        referralCode: string;
+        refereeDiscount: number;
+        referrerCredit: number;
+      }
+    | { valid: false; code?: string; error: string }
+  > {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/loyalty/validate-referral`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      valid?: boolean;
+      referralCode?: string;
+      refereeDiscount?: number;
+      referrerCredit?: number;
+      code?: string;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.valid) {
+      return {
+        valid: false,
+        code: json?.code,
+        error: json?.error || 'Could not apply referral code.',
+      };
+    }
+    return {
+      valid: true,
+      referralCode: json.referralCode ?? payload.referralCode.trim().toUpperCase(),
+      refereeDiscount: Number(json.refereeDiscount ?? 0),
+      referrerCredit: Number(json.referrerCredit ?? 0),
+    };
+  },
+
+  async updateOwnerLoyaltySettings(
+    restaurantId: string,
+    patch: Partial<LoyaltySettings>
+  ): Promise<Partial<LoyaltySettings>> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/loyalty-settings`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(patch),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      settings?: Partial<LoyaltySettings>;
+      error?: string;
+      code?: string;
+    } | null;
+    if (!res.ok) {
+      const err = new Error(json?.error || 'Could not update loyalty settings.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = json?.code;
+      throw err;
+    }
+    return json?.settings ?? patch;
+  },
+
+  async fetchPublicOffers(
+    restaurantId: string,
+    params: { orderType?: OrderType; subtotal?: number; fallbackCoupons?: Coupon[] } = {}
+  ): Promise<{
+    activeOffers: PublicOfferSummary[];
+    upcomingHappyHours: PublicOfferSummary[];
+    bestAutoDiscount: {
+      couponId: string;
+      code: string;
+      title: string;
+      discountAmount: number;
+      appliedDiscountLabel: string;
+      isHappyHour: boolean;
+    } | null;
+    nextAutoDiscountHint: NextAutoDiscountHint | null;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.orderType) qs.set('orderType', params.orderType);
+    if (params.subtotal !== undefined && Number.isFinite(params.subtotal)) {
+      qs.set('subtotal', String(Math.max(0, params.subtotal)));
+    }
+    try {
+      const res = await fetch(
+        `/api/tenants/${encodeURIComponent(restaurantId)}/offers?${qs.toString()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = (await res.json()) as {
+          activeOffers?: PublicOfferSummary[];
+          upcomingHappyHours?: PublicOfferSummary[];
+          bestAutoDiscount?: {
+            couponId: string;
+            code: string;
+            title: string;
+            discountAmount: number;
+            appliedDiscountLabel: string;
+            isHappyHour: boolean;
+          } | null;
+          nextAutoDiscountHint?: NextAutoDiscountHint | null;
+        };
+        return {
+          activeOffers: Array.isArray(json.activeOffers) ? json.activeOffers : [],
+          upcomingHappyHours: Array.isArray(json.upcomingHappyHours)
+            ? json.upcomingHappyHours
+            : [],
+          bestAutoDiscount: json.bestAutoDiscount ?? null,
+          nextAutoDiscountHint: json.nextAutoDiscountHint ?? null,
+        };
+      }
+      if (res.status === 403) {
+        return {
+          activeOffers: [],
+          upcomingHappyHours: [],
+          bestAutoDiscount: null,
+          nextAutoDiscountHint: null,
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+    return buildOffersOverview({
+      coupons: (params.fallbackCoupons ?? []).filter(
+        (c) => c.restaurantId === restaurantId
+      ),
+      orderType: params.orderType,
+      subtotal: params.subtotal ?? 0,
+    });
+  },
+
+  async validateOfferCode(
+    restaurantId: string,
+    payload: { code: string; orderType?: OrderType; subtotal: number }
+  ): Promise<
+    | {
+        valid: true;
+        couponId: string;
+        code: string;
+        title: string;
+        discountAmount: number;
+        appliedLabel: string;
+        isHappyHour: boolean;
+        betterAutoAlternative?: {
+          couponId: string;
+          code: string;
+          title: string;
+          discountAmount: number;
+          appliedDiscountLabel: string;
+        } | null;
+      }
+    | { valid: false; code?: string; error: string }
+  > {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/offers/validate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      valid?: boolean;
+      couponId?: string;
+      code?: string;
+      title?: string;
+      discountAmount?: number;
+      appliedLabel?: string;
+      isHappyHour?: boolean;
+      betterAutoAlternative?: {
+        couponId: string;
+        code: string;
+        title: string;
+        discountAmount: number;
+        appliedDiscountLabel: string;
+      } | null;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.valid) {
+      return {
+        valid: false,
+        code: json?.code,
+        error: json?.error || 'Could not apply this promo code.',
+      };
+    }
+    return {
+      valid: true,
+      couponId: json.couponId ?? '',
+      code: json.code ?? payload.code.trim().toUpperCase(),
+      title: json.title ?? payload.code.trim().toUpperCase(),
+      discountAmount: Number(json.discountAmount ?? 0),
+      appliedLabel: json.appliedLabel ?? json.code ?? '',
+      isHappyHour: Boolean(json.isHappyHour),
+      betterAutoAlternative: json.betterAutoAlternative ?? null,
+    };
+  },
+
+  async fetchOwnerCoupons(restaurantId: string): Promise<Coupon[]> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = {};
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/coupons`,
+      { headers, cache: 'no-store' }
+    );
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(json?.error || 'Could not load offers.');
+    }
+    const json = (await res.json()) as { coupons?: Coupon[] };
+    return Array.isArray(json.coupons) ? json.coupons : [];
+  },
+
+  async createOwnerCoupon(
+    restaurantId: string,
+    payload: Omit<Coupon, 'id' | 'restaurantId' | 'createdAt' | 'usageCount'>
+  ): Promise<Coupon> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/coupons`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      coupon?: Coupon;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.coupon) {
+      throw new Error(json?.error || 'Could not create offer.');
+    }
+    return json.coupon;
+  },
+
+  async updateOwnerCoupon(
+    restaurantId: string,
+    couponId: string,
+    patch: Partial<Omit<Coupon, 'id' | 'restaurantId' | 'createdAt'>>
+  ): Promise<Coupon> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/coupons/${encodeURIComponent(couponId)}`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(patch),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      coupon?: Coupon;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.coupon) {
+      throw new Error(json?.error || 'Could not update offer.');
+    }
+    return json.coupon;
+  },
+
+  async deleteOwnerCoupon(restaurantId: string, couponId: string): Promise<void> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = {};
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/coupons/${encodeURIComponent(couponId)}`,
+      { method: 'DELETE', headers }
+    );
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(json?.error || 'Could not delete offer.');
+    }
   },
 };
 

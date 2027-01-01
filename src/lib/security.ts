@@ -15,6 +15,10 @@ import {
   generatePickupCode,
   validateScheduledPickupSlot,
 } from './pickupSlots';
+import {
+  selectBestDiscount,
+  buildAppliedDiscountLabel,
+} from './couponsEngine';
 import type {
   Coupon,
   MenuItem,
@@ -559,6 +563,7 @@ export interface IncomingPublicOrderRequest {
   paymentStatus?: PaymentStatus | string;
   upiRef?: string;
   couponCode?: string;
+  referralCode?: string;
   loyaltyRedeemed?: number;
   submittedDeliveryFee?: number;
   submittedGrandTotal?: number;
@@ -583,12 +588,17 @@ export interface ValidatedPublicOrderResult {
   subtotal: number;
   discountAmount: number;
   couponCode?: string;
+  appliedCouponId?: string;
+  autoDiscountApplied?: boolean;
+  appliedDiscountLabel?: string;
   packagingFee: number;
   deliveryFee: number;
   serviceChargeAmount: number;
   gstAmount: number;
   loyaltyRedeemed: number;
   loyaltyEarned: number;
+  referralCodeUsed?: string;
+  referralDiscount: number;
   grandTotal: number;
   status: 'pending';
   paymentMethod: PaymentMethod;
@@ -603,6 +613,11 @@ export function validateAndPriceOrder(params: {
   tables?: RestaurantTable[];
   request: IncomingPublicOrderRequest;
   availableLoyaltyBalance?: number;
+  maxRedemptionPercent?: number;
+  referralDiscount?: number;
+  referralCodeUsed?: string;
+  loyaltyEnabledByFlag?: boolean;
+  couponsAutoDiscountsEnabled?: boolean;
   now?: Date;
   allowClosedOverride?: boolean;
 }): ValidatedPublicOrderResult {
@@ -971,13 +986,40 @@ export function validateAndPriceOrder(params: {
     verifiedItems.reduce((sum, item) => sum + item.price * item.qty, 0)
   );
 
-  // Authoritative coupon lookup strictly scoped to restaurantId
+  // Authoritative coupon & auto-discount lookup strictly scoped to restaurantId
   let appliedCouponCode: string | undefined;
+  let appliedCouponId: string | undefined;
+  let autoDiscountApplied = false;
+  let appliedDiscountLabel: string | undefined;
   let discountAmount = 0;
   const normalizedCoupon = request.couponCode
     ? normalizeCouponCode(request.couponCode)
     : '';
-  if (normalizedCoupon) {
+
+  if (params.couponsAutoDiscountsEnabled === false) {
+    // Soft-disabled: never apply coupons or auto-discounts
+    appliedCouponCode = undefined;
+    appliedCouponId = undefined;
+    autoDiscountApplied = false;
+    appliedDiscountLabel = undefined;
+    discountAmount = 0;
+  } else if (params.couponsAutoDiscountsEnabled === true) {
+    const selection = selectBestDiscount({
+      coupons: coupons.filter((c) => c.restaurantId === restaurant.id),
+      orderType: request.orderType,
+      subtotal,
+      manualCode: normalizedCoupon || undefined,
+      now: nowDate,
+    });
+    if (selection.appliedCoupon) {
+      appliedCouponId = selection.appliedCoupon.id;
+      appliedCouponCode = selection.appliedCoupon.code;
+      autoDiscountApplied = selection.autoDiscountApplied;
+      appliedDiscountLabel = selection.appliedDiscountLabel;
+      discountAmount = selection.discountAmount;
+    }
+  } else if (normalizedCoupon) {
+    // Legacy backward-compatible path for existing callers/tests
     const matchedCoupon = coupons.find(
       (c) =>
         c.restaurantId === restaurant.id &&
@@ -987,7 +1029,10 @@ export function validateAndPriceOrder(params: {
     if (matchedCoupon) {
       const check = validateAndCalculateCoupon(matchedCoupon, subtotal);
       if (check.valid) {
+        appliedCouponId = matchedCoupon.id;
         appliedCouponCode = matchedCoupon.code;
+        autoDiscountApplied = false;
+        appliedDiscountLabel = buildAppliedDiscountLabel(matchedCoupon);
         discountAmount = check.discount;
       }
     }
@@ -1002,15 +1047,40 @@ export function validateAndPriceOrder(params: {
       'INVALID_LOYALTY'
     );
   }
+  const loyaltyFeatureActive = params.loyaltyEnabledByFlag !== false;
+  const loyaltyRestaurantEnabled =
+    loyaltyFeatureActive && restaurant.loyaltyEnabled !== false;
+  const referralDiscountAmount =
+    loyaltyFeatureActive && Number.isFinite(Number(params.referralDiscount ?? 0))
+      ? Math.min(
+          Math.max(0, roundCurrency(subtotal - discountAmount)),
+          Math.max(0, roundCurrency(Number(params.referralDiscount ?? 0)))
+        )
+      : 0;
+  const postCouponAndReferralSubtotal = roundCurrency(
+    Math.max(0, subtotal - discountAmount - referralDiscountAmount)
+  );
+  const effectiveMaxRedeemPct =
+    params.maxRedemptionPercent !== undefined
+      ? Math.max(5, Math.min(100, Number(params.maxRedemptionPercent)))
+      : 100;
+  const pctCeiling =
+    params.maxRedemptionPercent !== undefined
+      ? Math.floor(Math.round(postCouponAndReferralSubtotal * 100) * effectiveMaxRedeemPct / 100) / 100
+      : Number.POSITIVE_INFINITY;
+
   const maxLoyaltyAllowed =
-    restaurant.loyaltyEnabled === false
+    !loyaltyRestaurantEnabled
       ? 0
-      : params.availableLoyaltyBalance !== undefined
-        ? Math.max(0, roundCurrency(params.availableLoyaltyBalance))
-        : roundCurrency(rawLoyaltyRequested);
+      : Math.min(
+          pctCeiling,
+          params.availableLoyaltyBalance !== undefined
+            ? Math.max(0, roundCurrency(params.availableLoyaltyBalance))
+            : roundCurrency(rawLoyaltyRequested)
+        );
   const clampedLoyaltyRedeemed = Math.min(
     roundCurrency(rawLoyaltyRequested),
-    maxLoyaltyAllowed
+    Math.max(0, maxLoyaltyAllowed)
   );
 
   if (
@@ -1026,10 +1096,11 @@ export function validateAndPriceOrder(params: {
   }
 
   const loyaltyPct =
-    restaurant.loyaltyEnabled === false ? 0 : Math.max(0, Number(restaurant.loyaltyPercent ?? 5));
+    !loyaltyRestaurantEnabled ? 0 : Math.max(0, Number(restaurant.loyaltyPercent ?? 5));
   const bill = calculateBill({
     subtotal,
     discountAmount,
+    referralDiscount: referralDiscountAmount,
     deliveryFee: restaurant.deliveryFee,
     freeDeliveryAbove: restaurant.freeDeliveryAbove,
     packagingFee: restaurant.packagingFee,
@@ -1094,12 +1165,20 @@ export function validateAndPriceOrder(params: {
     subtotal: bill.subtotal,
     discountAmount: bill.discountAmount ?? 0,
     couponCode: appliedCouponCode,
+    appliedCouponId,
+    autoDiscountApplied: autoDiscountApplied || undefined,
+    appliedDiscountLabel,
     packagingFee: bill.packagingFee,
     deliveryFee: bill.deliveryFee,
     serviceChargeAmount: bill.serviceChargeAmount ?? 0,
     gstAmount: bill.gstAmount,
     loyaltyRedeemed: bill.loyaltyRedeemed ?? 0,
     loyaltyEarned: bill.loyaltyEarned ?? 0,
+    referralCodeUsed:
+      referralDiscountAmount > 0 && params.referralCodeUsed
+        ? params.referralCodeUsed
+        : undefined,
+    referralDiscount: bill.referralDiscount ?? 0,
     grandTotal: bill.grandTotal,
     status: 'pending',
     paymentMethod: request.paymentMethod,

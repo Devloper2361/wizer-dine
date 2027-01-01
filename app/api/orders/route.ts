@@ -61,6 +61,24 @@ import {
 } from '@/src/lib/impersonation';
 import { assertTenantFeatureEnabled } from '@/src/lib/featureGuard';
 import { applyLocalDynamicOverridesToMenu } from '@/src/lib/dynamicMenu';
+import {
+  computeCashbackEarned,
+  computeMaxRedeemableAmount,
+  findLocalReferrerByCode,
+  getLocalLoyaltySettings,
+  getLocalPriorOrderCount,
+  getLocalWalletBalance,
+  hasLocalReferralForReferee,
+  normalizeReferralCode,
+  recordLocalLoyaltyOrderLedger,
+  validateReferralApplication,
+} from '@/src/lib/loyaltyWallet';
+import {
+  getLocalCoupons,
+  incrementLocalCouponUsage,
+  normalizeCouponCode,
+  selectBestDiscount,
+} from '@/src/lib/couponsEngine';
 import { createSeedData } from '@/src/data/seed';
 
 // Sliding-window rate limiter: max 5 public orders per IP/session per 10 minutes
@@ -185,6 +203,46 @@ export async function POST(req: NextRequest) {
   const menuDynamicEnabled = menuDynamicGate.allowed;
   const paymentsSplitGate = await assertTenantFeatureEnabled(restaurantId, 'payments_split');
   const paymentsSplitEnabled = paymentsSplitGate.allowed;
+  const loyaltyWalletGate = await assertTenantFeatureEnabled(restaurantId, 'loyalty_wallet');
+  const loyaltyWalletEnabled = loyaltyWalletGate.allowed;
+  const couponsGate = await assertTenantFeatureEnabled(restaurantId, 'coupons_auto_discounts');
+  const couponsAutoDiscountsEnabled = couponsGate.allowed;
+
+  const requestedCouponCodeRaw =
+    typeof body.couponCode === 'string' ? normalizeCouponCode(body.couponCode) : '';
+  const claimedDiscountRaw =
+    body.discountAmount !== undefined && body.discountAmount !== null
+      ? Number(body.discountAmount)
+      : body.submittedDiscountAmount !== undefined && body.submittedDiscountAmount !== null
+        ? Number(body.submittedDiscountAmount)
+        : 0;
+
+  if (
+    !couponsAutoDiscountsEnabled &&
+    (requestedCouponCodeRaw.length > 0 ||
+      (Number.isFinite(claimedDiscountRaw) && claimedDiscountRaw > 0))
+  ) {
+    return couponsGate.response;
+  }
+
+  const requestedLoyaltyPointsRaw =
+    body.redeemLoyaltyPoints !== undefined && body.redeemLoyaltyPoints !== null
+      ? Number(body.redeemLoyaltyPoints)
+      : body.loyaltyRedeemed !== undefined && body.loyaltyRedeemed !== null
+        ? Number(body.loyaltyRedeemed)
+        : 0;
+  const requestedReferralCode =
+    typeof body.referralCode === 'string'
+      ? normalizeReferralCode(body.referralCode)
+      : '';
+
+  if (
+    !loyaltyWalletEnabled &&
+    ((Number.isFinite(requestedLoyaltyPointsRaw) && requestedLoyaltyPointsRaw > 0) ||
+      requestedReferralCode.length > 0)
+  ) {
+    return loyaltyWalletGate.response;
+  }
 
   const rawItems = body.items;
   const limitCheck = validateOrderPayloadLimits(payloadByteLength, rawItems);
@@ -398,9 +456,10 @@ export async function POST(req: NextRequest) {
         : undefined,
     couponCode:
       typeof body.couponCode === 'string' ? sanitizeText(body.couponCode, FIELD_LIMITS.couponCode) : undefined,
+    referralCode: requestedReferralCode || undefined,
     loyaltyRedeemed:
-      body.loyaltyRedeemed !== undefined && body.loyaltyRedeemed !== null
-        ? Number(body.loyaltyRedeemed)
+      Number.isFinite(requestedLoyaltyPointsRaw) && requestedLoyaltyPointsRaw > 0
+        ? requestedLoyaltyPointsRaw
         : 0,
     submittedDeliveryFee:
       submittedDeliveryFee !== undefined && Number.isFinite(submittedDeliveryFee)
@@ -759,12 +818,212 @@ export async function POST(req: NextRequest) {
       setLocalOrderSplitsOverride(orderIdForSplits, localValidatedSplits);
     }
 
-    // Demo Mode: server still enforced feature flag, billing kill-switch, rate limit,
-    // input sanitization, and structural anti-tampering.
+    // Module #16: Authoritative server-side coupon & auto-discount computation (Local Mode)
+    const localEstSubtotal = roundCurrency(
+      items.reduce((sum, line) => {
+        const menu = localMenuById.get(line.menuItemId);
+        if (!menu) return sum;
+        const variantPrice = line.selectedVariantName
+          ? menu.variants?.find(
+              (v) =>
+                v.name.toLowerCase() === line.selectedVariantName!.toLowerCase()
+            )?.price
+          : undefined;
+        const addonTotal = (line.selectedAddonNames ?? []).reduce(
+          (aSum, addonName) => {
+            const matched = menu.addons?.find(
+              (a) => a.name.toLowerCase() === addonName.toLowerCase()
+            );
+            return aSum + (matched ? matched.price : 0);
+          },
+          0
+        );
+        return sum + ((variantPrice ?? menu.price) + addonTotal) * line.qty;
+      }, 0)
+    );
+
+    let localCouponMeta: {
+      appliedCouponId?: string;
+      couponCode?: string;
+      autoDiscountApplied: boolean;
+      appliedDiscountLabel?: string;
+      discountAmount: number;
+    } = {
+      autoDiscountApplied: false,
+      discountAmount: 0,
+    };
+
+    if (couponsAutoDiscountsEnabled) {
+      const localCouponsList = getLocalCoupons(restaurantId);
+      const selection = selectBestDiscount({
+        coupons: localCouponsList,
+        manualCode: requestedCouponCodeRaw || undefined,
+        orderType,
+        subtotal: localEstSubtotal,
+      });
+
+      if (requestedCouponCodeRaw && selection.manualError) {
+        return NextResponse.json(
+          {
+            error: selection.manualError.reason,
+            code: selection.manualError.code,
+          },
+          { status: 400 }
+        );
+      }
+
+      if (selection.appliedCoupon && selection.discountAmount > 0) {
+        const incremented = incrementLocalCouponUsage(
+          restaurantId,
+          selection.appliedCoupon.id
+        );
+        if (!incremented) {
+          return NextResponse.json(
+            {
+              error: 'This offer has reached its usage limit.',
+              code: 'COUPON_USAGE_LIMIT_REACHED',
+            },
+            { status: 409 }
+          );
+        }
+        localCouponMeta = {
+          appliedCouponId: selection.appliedCoupon.id,
+          couponCode: selection.appliedCoupon.code,
+          autoDiscountApplied: selection.autoDiscountApplied,
+          appliedDiscountLabel: selection.appliedDiscountLabel,
+          discountAmount: selection.discountAmount,
+        };
+      }
+    }
+
+    const postCouponSubtotalLocal = Math.max(
+      0,
+      roundCurrency(localEstSubtotal - localCouponMeta.discountAmount)
+    );
+
+    let localLoyaltyMeta: {
+      loyaltyRedeemed: number;
+      loyaltyEarned: number;
+      referralCodeUsed?: string;
+      referralDiscount: number;
+      walletBalanceAfter?: number;
+      referrerCredit?: number;
+    } = {
+      loyaltyRedeemed: 0,
+      loyaltyEarned: 0,
+      referralDiscount: 0,
+    };
+
+    const localOrderIdForLedger =
+      sanitizedRequest.orderId || `ORD-${Date.now().toString(36).toUpperCase()}`;
+
+    if (loyaltyWalletEnabled && localSeedRestaurant) {
+      const loyaltySettings = getLocalLoyaltySettings(restaurantId);
+
+      let referralDiscount = 0;
+      let referrerPhone = '';
+      let referrerCredit = 0;
+      let appliedReferralCode = '';
+      if (requestedReferralCode) {
+        const matchedReferrer = findLocalReferrerByCode(
+          restaurantId,
+          requestedReferralCode
+        );
+        const refCheck = validateReferralApplication({
+          restaurant: {
+            ...localSeedRestaurant,
+            ...loyaltySettings,
+          },
+          referralCode: requestedReferralCode,
+          referrerPhone: matchedReferrer,
+          refereePhone: customerPhone,
+          subtotal: localEstSubtotal,
+          refereePriorOrderCount: getLocalPriorOrderCount(restaurantId, customerPhone),
+          existingReferralForReferee: hasLocalReferralForReferee(
+            restaurantId,
+            customerPhone
+          ),
+        });
+        if (!refCheck.valid) {
+          return NextResponse.json(
+            { error: refCheck.error, code: refCheck.code },
+            { status: 400 }
+          );
+        }
+        referralDiscount = refCheck.refereeDiscount;
+        referrerPhone = refCheck.referrerPhone;
+        referrerCredit = refCheck.referrerCredit;
+        appliedReferralCode = refCheck.referralCode;
+      }
+
+      const postCouponAndReferralSubtotal = Math.max(
+        0,
+        roundCurrency(postCouponSubtotalLocal - referralDiscount)
+      );
+      const availableBalance = getLocalWalletBalance(restaurantId, customerPhone);
+      const maxRedeemable = loyaltySettings.loyaltyEnabled
+        ? computeMaxRedeemableAmount({
+            availableBalance,
+            postCouponSubtotal: postCouponAndReferralSubtotal,
+            maxRedemptionPercent: loyaltySettings.loyaltyMaxRedemptionPercent,
+          })
+        : 0;
+      const requestedRedeem =
+        Number.isFinite(requestedLoyaltyPointsRaw) && requestedLoyaltyPointsRaw > 0
+          ? roundCurrency(requestedLoyaltyPointsRaw)
+          : 0;
+      const serverLoyaltyRedeemed = Math.min(requestedRedeem, maxRedeemable);
+      const eligibleForCashback = Math.max(
+        0,
+        roundCurrency(postCouponAndReferralSubtotal - serverLoyaltyRedeemed)
+      );
+      const serverCashbackEarned = loyaltySettings.loyaltyEnabled
+        ? computeCashbackEarned({
+            eligibleSubtotal: eligibleForCashback,
+            loyaltyPercent: loyaltySettings.loyaltyPercent,
+          })
+        : 0;
+
+      const ledgerResult = recordLocalLoyaltyOrderLedger({
+        restaurantId,
+        customerPhone,
+        orderId: localOrderIdForLedger,
+        walletRedeemed: serverLoyaltyRedeemed,
+        cashbackEarned: serverCashbackEarned,
+        referralCodeUsed: appliedReferralCode || undefined,
+        referrerPhone: referrerPhone || undefined,
+        refereeCredit: referralDiscount,
+        referrerCredit,
+      });
+
+      localLoyaltyMeta = {
+        loyaltyRedeemed: serverLoyaltyRedeemed,
+        loyaltyEarned: serverCashbackEarned,
+        referralCodeUsed: appliedReferralCode || undefined,
+        referralDiscount,
+        walletBalanceAfter: ledgerResult.balanceAfter,
+        referrerCredit: ledgerResult.referral ? referrerCredit : 0,
+      };
+    }
+
+    // Demo Mode: server still enforced feature flags, billing kill-switch, rate limit,
+    // input sanitization, server-side coupon/auto-discount math, loyalty/referral anti-abuse,
+    // and structural anti-tampering.
     return NextResponse.json(
       {
         mode: 'local',
-        sanitized: sanitizedRequest,
+        orderId: localOrderIdForLedger,
+        sanitized: {
+          ...sanitizedRequest,
+          couponCode: localCouponMeta.couponCode,
+          appliedCouponId: localCouponMeta.appliedCouponId,
+          autoDiscountApplied: localCouponMeta.autoDiscountApplied,
+          appliedDiscountLabel: localCouponMeta.appliedDiscountLabel,
+          discountAmount: localCouponMeta.discountAmount,
+          loyaltyRedeemed: localLoyaltyMeta.loyaltyRedeemed,
+        },
+        discount: localCouponMeta,
+        loyalty: localLoyaltyMeta,
         ...(localValidatedSplits ? { paymentSplits: localValidatedSplits } : {}),
         ...(orderType === 'pickup' ? { deliveryFee: 0, pickupCode: localPickupCode } : {}),
         ...(orderType === 'dine_in'
@@ -892,13 +1151,111 @@ export async function POST(req: NextRequest) {
       ];
     }
 
+    let cloudAvailableLoyaltyBalance: number | undefined;
+    let cloudReferralCheck: {
+      referralCode?: string;
+      referrerPhone?: string;
+      refereeDiscount: number;
+      referrerCredit: number;
+    } = { refereeDiscount: 0, referrerCredit: 0 };
+
+    if (loyaltyWalletEnabled) {
+      const { data: loyaltySummary } = await supabase.rpc(
+        'get_customer_loyalty_summary',
+        {
+          p_restaurant_id: restaurant.id,
+          p_customer_phone: sanitizedRequest.customerPhone,
+        }
+      );
+      if (loyaltySummary && typeof loyaltySummary === 'object') {
+        cloudAvailableLoyaltyBalance = Number(
+          (loyaltySummary as { balance?: number }).balance ?? 0
+        );
+      }
+
+      if (requestedReferralCode) {
+        const preEstSubtotal = validateAndPriceOrder({
+          restaurant,
+          menuItems,
+          coupons,
+          tables: verifiedTables,
+          request: { ...sanitizedRequest, loyaltyRedeemed: 0, submittedGrandTotal: undefined },
+          loyaltyEnabledByFlag: false,
+        }).subtotal;
+
+        const { data: refData, error: refErr } = await supabase.rpc(
+          'validate_public_referral_code',
+          {
+            p_restaurant_id: restaurant.id,
+            p_referee_phone: sanitizedRequest.customerPhone,
+            p_referral_code: requestedReferralCode,
+            p_subtotal: preEstSubtotal,
+          }
+        );
+        const refPayload = (refData ?? {}) as {
+          valid?: boolean;
+          referralCode?: string;
+          referrerPhone?: string;
+          refereeDiscount?: number;
+          referrerCredit?: number;
+          code?: string;
+          error?: string;
+        };
+        if (refErr || !refPayload.valid) {
+          return NextResponse.json(
+            {
+              error: refPayload.error || refErr?.message || 'Invalid referral code.',
+              code: refPayload.code || 'INVALID_REFERRAL_CODE',
+            },
+            { status: 400 }
+          );
+        }
+        cloudReferralCheck = {
+          referralCode: refPayload.referralCode ?? requestedReferralCode,
+          referrerPhone: refPayload.referrerPhone,
+          refereeDiscount: Number(refPayload.refereeDiscount ?? 0),
+          referrerCredit: Number(refPayload.referrerCredit ?? 0),
+        };
+      }
+    }
+
     const validated = validateAndPriceOrder({
       restaurant,
       menuItems,
       coupons,
       tables: verifiedTables,
       request: sanitizedRequest,
+      availableLoyaltyBalance: loyaltyWalletEnabled
+        ? cloudAvailableLoyaltyBalance
+        : 0,
+      maxRedemptionPercent: loyaltyWalletEnabled
+        ? restaurant.loyaltyMaxRedemptionPercent ?? 30
+        : undefined,
+      referralDiscount: cloudReferralCheck.refereeDiscount,
+      referralCodeUsed: cloudReferralCheck.referralCode,
+      loyaltyEnabledByFlag: loyaltyWalletEnabled,
+      couponsAutoDiscountsEnabled,
     });
+
+    if (couponsAutoDiscountsEnabled && validated.appliedCouponId) {
+      const { data: usageData, error: usageErr } = await supabase.rpc(
+        'increment_coupon_usage_safe',
+        {
+          p_restaurant_id: validated.restaurantId,
+          p_coupon_id: validated.appliedCouponId,
+        }
+      );
+      const usageRes = (usageData ?? {}) as { ok?: boolean; code?: string };
+      if (usageErr || usageRes.ok === false) {
+        return NextResponse.json(
+          {
+            error: 'This offer has reached its usage limit.',
+            code: usageRes.code || 'COUPON_USAGE_LIMIT_REACHED',
+          },
+          { status: 409 }
+        );
+      }
+    }
 
     const { data: rpcOrder, error: rpcError } = await supabase.rpc('place_public_order', {
       p_order_id: validated.orderId ?? null,
@@ -916,8 +1273,8 @@ export async function POST(req: NextRequest) {
       p_payment_method: validated.paymentMethod,
       p_payment_status: sanitizedRequest.paymentStatus ?? null,
       p_upi_ref: validated.upiRef ?? null,
-      p_coupon_code: validated.couponCode ?? null,
-      p_loyalty_redeemed: validated.loyaltyRedeemed,
+      p_coupon_code: couponsAutoDiscountsEnabled ? (validated.couponCode ?? null) : null,
+      p_loyalty_redeemed: loyaltyWalletEnabled ? validated.loyaltyRedeemed : 0,
       p_submitted_grand_total: sanitizedRequest.submittedGrandTotal ?? null,
       p_table_token: sanitizedRequest.tableToken ?? null,
       p_dine_in_pin: sanitizedRequest.dineInPin ?? null,
@@ -955,6 +1312,53 @@ export async function POST(req: NextRequest) {
     }
 
     const order = mapOrderFromRow(rpcOrder as OrderRow);
+    if (couponsAutoDiscountsEnabled && validated.appliedCouponId) {
+      await supabase
+        .from('orders')
+        .update({
+          applied_coupon_id: validated.appliedCouponId,
+          auto_discount_applied: Boolean(validated.autoDiscountApplied),
+          applied_discount_label: validated.appliedDiscountLabel ?? '',
+          discount_amount: validated.discountAmount,
+        })
+        .eq('id', order.id)
+        .eq('restaurant_id', order.restaurantId);
+      order.appliedCouponId = validated.appliedCouponId;
+      order.couponCode = validated.couponCode;
+      order.autoDiscountApplied = validated.autoDiscountApplied;
+      order.appliedDiscountLabel = validated.appliedDiscountLabel;
+      order.discountAmount = validated.discountAmount;
+    }
+    if (loyaltyWalletEnabled) {
+      const cashbackToAward =
+        restaurant.loyaltyEnabled !== false
+          ? computeCashbackEarned({
+              eligibleSubtotal: Math.max(
+                0,
+                order.subtotal -
+                  (order.discountAmount ?? 0) -
+                  cloudReferralCheck.refereeDiscount -
+                  validated.loyaltyRedeemed
+              ),
+              loyaltyPercent: restaurant.loyaltyPercent ?? 5,
+            })
+          : 0;
+      await supabase.rpc('apply_order_loyalty_and_referral', {
+        p_order_id: order.id,
+        p_restaurant_id: order.restaurantId,
+        p_customer_phone: order.customerPhone,
+        p_wallet_redeemed: validated.loyaltyRedeemed,
+        p_cashback_earned: cashbackToAward,
+        p_referral_code: cloudReferralCheck.referralCode ?? '',
+        p_referrer_phone: cloudReferralCheck.referrerPhone ?? '',
+        p_referee_discount: cloudReferralCheck.refereeDiscount,
+        p_referrer_credit: cloudReferralCheck.referrerCredit,
+      });
+      if (cloudReferralCheck.referralCode) {
+        order.referralCodeUsed = cloudReferralCheck.referralCode;
+        order.referralDiscount = cloudReferralCheck.refereeDiscount;
+      }
+    }
     if (hasSubmittedSplits && paymentsSplitEnabled) {
       const splitCheck = validateMixedTenderSplits(order.grandTotal, body.paymentSplits);
       if (!splitCheck.ok) {

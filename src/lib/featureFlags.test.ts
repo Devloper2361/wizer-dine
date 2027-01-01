@@ -30,10 +30,10 @@ import { createSeedData } from '../data/seed';
 import { dataService } from '../services/dataService';
 
 describe('Module #2 & #3: FEATURE_REGISTRY, DAG & transitive resolver', () => {
-  it('contains all 65 unique canonical feature keys including Module #2, #3, #6, #12, and #13 keys', () => {
-    assert.equal(FEATURE_REGISTRY.length, 65);
+  it('contains all 67 unique canonical feature keys including Module #2, #3, #6, #12, #13, #14, and #16 keys', () => {
+    assert.equal(FEATURE_REGISTRY.length, 67);
     const keys = new Set(FEATURE_REGISTRY.map((f) => f.key));
-    assert.equal(keys.size, 65);
+    assert.equal(keys.size, 67);
 
     const requiredKeys = [
       'core_feature_flags',
@@ -48,6 +48,7 @@ describe('Module #2 & #3: FEATURE_REGISTRY, DAG & transitive resolver', () => {
       'menu_dynamic',
       'order_live_tracking',
       'payments_split',
+      'customer_quick_reorder',
       'seo_menu_engine',
       'pos_cloud_billing',
       'pos_kds_screen',

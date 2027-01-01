@@ -77,6 +77,7 @@ export type FeatureKey =
   | 'payments_split'
   | 'storefront_live_tracker'
   | 'order_live_tracking'
+  | 'customer_quick_reorder'
   // POS & Kitchen (16)
   | 'pos_cloud_billing'
   | 'pos_thermal_kot'
@@ -112,6 +113,7 @@ export type FeatureKey =
   | 'crm_winback_campaigns'
   | 'marketing_automation'
   | 'promo_coupons'
+  | 'coupons_auto_discounts'
   | 'promo_google_review_gate'
   | 'promo_private_feedback'
   | 'promo_whatsapp_broadcast'
@@ -351,6 +353,13 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
     module: 'storefront',
     label: 'Live Order Tracking & Rider GPS Map',
     description: 'Real-time order timeline, rider assignment, live ETA, and vector GPS delivery route map.',
+    defaultPlans: GROWTH_UP,
+  },
+  {
+    key: 'customer_quick_reorder',
+    module: 'storefront',
+    label: 'One-Tap Reorder, Address Book & Favourites',
+    description: 'Recent order 1-tap reordering with live price reconciliation, multi-address book, and favourite dishes.',
     defaultPlans: GROWTH_UP,
   },
 
@@ -617,6 +626,14 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
     module: 'marketing',
     label: 'Discount Coupons Engine',
     description: 'Create percentage and flat-₹ promo codes with minimum order rules.',
+    defaultPlans: GROWTH_UP,
+  },
+  {
+    key: 'coupons_auto_discounts',
+    module: 'marketing',
+    label: 'Smart Coupons, Happy Hour & Auto-Discounts',
+    description:
+      'Scheduled IST happy hour windows, min-cart auto-discounts, max discount caps, and usage limits.',
     defaultPlans: GROWTH_UP,
   },
   {

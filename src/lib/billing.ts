@@ -36,6 +36,7 @@ export function calculateBill(params: {
   gstPercent: number;
   orderType: OrderType;
   discountAmount?: number;
+  referralDiscount?: number;
   loyaltyRedeemed?: number;
   loyaltyPercent?: number;
   freeDeliveryAbove?: number;
@@ -65,7 +66,13 @@ export function calculateBill(params: {
     safeSubtotal,
     Math.max(0, roundCurrency(params.discountAmount ?? 0))
   );
-  const discountedSubtotal = roundCurrency(Math.max(0, safeSubtotal - discountAmount));
+  const referralDiscount = Math.min(
+    roundCurrency(Math.max(0, safeSubtotal - discountAmount)),
+    Math.max(0, roundCurrency(params.referralDiscount ?? 0))
+  );
+  const discountedSubtotal = roundCurrency(
+    Math.max(0, safeSubtotal - discountAmount - referralDiscount)
+  );
   // Dine-in orders NEVER incur packaging or delivery charges.
   const packagingFee =
     params.orderType === 'dine_in'
@@ -107,6 +114,7 @@ export function calculateBill(params: {
   return {
     subtotal: safeSubtotal,
     discountAmount,
+    referralDiscount,
     packagingFee,
     deliveryFee,
     serviceChargePercent,

@@ -306,7 +306,8 @@ function ThermalBillSlip({
         {order.discountAmount && order.discountAmount > 0 ? (
           <div className="flex justify-between font-semibold">
             <span>
-              Discount{order.couponCode ? ` (${order.couponCode})` : ''}
+              {order.appliedDiscountLabel ||
+                `Discount${order.couponCode ? ` (${order.couponCode})` : ''}`}
             </span>
             <span>-{formatINR(order.discountAmount)}</span>
           </div>

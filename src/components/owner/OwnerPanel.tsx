@@ -41,8 +41,11 @@ import type {
   Category,
   Coupon,
   CouponDiscountType,
+  CustomerFavorite,
   CustomerFeedback,
+  CustomerReferral,
   ImpersonationSession,
+  LoyaltyTransaction,
   MenuItem,
   Order,
   OrderStatus,
@@ -85,9 +88,22 @@ interface OwnerPanelProps {
   onUpdateOrderPaymentStatus: (orderId: string, paymentStatus: PaymentStatus) => void;
   onCreateCoupon?: (input: {
     code: string;
+    title?: string;
+    description?: string;
     discountType: CouponDiscountType;
     value: number;
+    maxDiscount?: number;
     minOrderAmount: number;
+    isAutoApply?: boolean;
+    isHappyHour?: boolean;
+    happyHourStart?: string;
+    happyHourEnd?: string;
+    activeDays?: number[];
+    applicableOrderTypes?: Array<'delivery' | 'pickup' | 'dine_in'>;
+    usageLimit?: number;
+    startsAt?: string | null;
+    expiresAt?: string | null;
+    priority?: number;
     isActive: boolean;
   }) => void;
   onUpdateCoupon?: (
@@ -111,6 +127,13 @@ interface OwnerPanelProps {
   menuDynamicEnabled?: boolean;
   orderLiveTrackingEnabled?: boolean;
   paymentsSplitEnabled?: boolean;
+  customerQuickReorderEnabled?: boolean;
+  customerFavorites?: CustomerFavorite[];
+  loyaltyWalletEnabled?: boolean;
+  loyaltyBlockedByCrm?: boolean;
+  loyaltyTransactions?: LoyaltyTransaction[];
+  customerReferrals?: CustomerReferral[];
+  couponsAutoDiscountsEnabled?: boolean;
   onPayOrderSplit?: (
     order: Order,
     splitId: string,
@@ -134,6 +157,13 @@ export function OwnerPanel({
   menuDynamicEnabled = true,
   orderLiveTrackingEnabled = true,
   paymentsSplitEnabled = true,
+  customerQuickReorderEnabled = true,
+  customerFavorites = [],
+  loyaltyWalletEnabled = true,
+  loyaltyBlockedByCrm = false,
+  loyaltyTransactions = [],
+  customerReferrals = [],
+  couponsAutoDiscountsEnabled = true,
   onPayOrderSplit,
   soundEnabled = true,
   onToggleSound,
@@ -598,6 +628,8 @@ export function OwnerPanel({
                 takeawayEnabled={takeawayEnabled}
                 dineInEnabled={dineInEnabled}
                 paymentsSplitEnabled={paymentsSplitEnabled}
+                coupons={coupons}
+                couponsAutoDiscountsEnabled={couponsAutoDiscountsEnabled}
                 onCreateDirectOrder={onCreateDirectOrder}
                 onMarkEBillSent={onMarkEBillSent}
               />
@@ -629,6 +661,10 @@ export function OwnerPanel({
                 deliveryEnabled={deliveryEnabled}
                 takeawayEnabled={takeawayEnabled}
                 paymentsSplitEnabled={paymentsSplitEnabled}
+                loyaltyWalletEnabled={loyaltyWalletEnabled}
+                loyaltyBlockedByCrm={loyaltyBlockedByCrm}
+                loyaltyTransactions={loyaltyTransactions}
+                customerReferrals={customerReferrals}
                 onUploadAsset={onUploadAsset}
                 onUpdateRestaurant={onUpdateRestaurant}
               />
@@ -656,6 +692,7 @@ export function OwnerPanel({
                 key={restaurant.id}
                 restaurant={restaurant}
                 coupons={coupons}
+                couponsAutoDiscountsEnabled={couponsAutoDiscountsEnabled}
                 onCreateCoupon={(input) => onCreateCoupon?.(input)}
                 onUpdateCoupon={(couponId, patch) => onUpdateCoupon?.(couponId, patch)}
                 onDeleteCoupon={(couponId) => onDeleteCoupon?.(couponId)}
@@ -669,6 +706,8 @@ export function OwnerPanel({
                 orders={orders}
                 coupons={coupons}
                 feedback={feedback}
+                customerQuickReorderEnabled={customerQuickReorderEnabled}
+                customerFavorites={customerFavorites}
               />
             )}
 

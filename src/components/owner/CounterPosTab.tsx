@@ -25,6 +25,10 @@ import {
   validateMixedTenderSplits,
 } from '@/src/lib/paymentSplits';
 import {
+  getCouponLifecycleStatus,
+  selectBestDiscount,
+} from '@/src/lib/couponsEngine';
+import {
   generatePickupSlots,
   normalizePickupConfig,
   validateScheduledPickupSlot,
@@ -63,6 +67,7 @@ import type {
   PaymentMethod,
   PaymentStatus,
   Restaurant,
+  Coupon,
 } from '@/src/types';
 
 export interface CreateDirectOrderPayload {
@@ -80,6 +85,7 @@ export interface CreateDirectOrderPayload {
   upiRef?: string;
   isScheduled?: boolean;
   scheduledFor?: string;
+  couponCode?: string;
   paymentSplits?: Array<{
     label: string;
     paymentMethod: 'upi_qr' | 'card' | 'cash' | 'cod';
@@ -97,6 +103,8 @@ interface CounterPosTabProps {
   takeawayEnabled?: boolean;
   dineInEnabled?: boolean;
   paymentsSplitEnabled?: boolean;
+  coupons?: Coupon[];
+  couponsAutoDiscountsEnabled?: boolean;
   onCreateDirectOrder: (payload: CreateDirectOrderPayload) => Promise<Order>;
   onMarkEBillSent?: (orderId: string, customerPhone?: string) => void;
 }
@@ -109,9 +117,12 @@ export function CounterPosTab({
   takeawayEnabled = true,
   dineInEnabled = true,
   paymentsSplitEnabled = true,
+  coupons = [],
+  couponsAutoDiscountsEnabled = true,
   onCreateDirectOrder,
   onMarkEBillSent,
 }: CounterPosTabProps) {
+  const [selectedCouponCode, setSelectedCouponCode] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [vegOnly, setVegOnly] = useState(false);
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
@@ -318,10 +329,39 @@ export function CounterPosTab({
     [posCart]
   );
 
+  const liveCoupons = useMemo(
+    () =>
+      couponsAutoDiscountsEnabled
+        ? coupons.filter((c) => getCouponLifecycleStatus(c) === 'live')
+        : [],
+    [coupons, couponsAutoDiscountsEnabled]
+  );
+
+  const posDiscount = useMemo(() => {
+    if (!couponsAutoDiscountsEnabled || subtotal <= 0) {
+      return {
+        appliedCoupon: null,
+        discountPaise: 0,
+        discountAmount: 0,
+        autoDiscountApplied: false,
+        appliedDiscountLabel: '',
+        betterAutoAlternative: null,
+        nextAutoDiscountHint: null,
+      };
+    }
+    return selectBestDiscount({
+      coupons,
+      manualCode: selectedCouponCode || undefined,
+      orderType,
+      subtotal,
+    });
+  }, [coupons, couponsAutoDiscountsEnabled, selectedCouponCode, orderType, subtotal]);
+
   const bill = useMemo(
     () =>
       calculateBill({
         subtotal,
+        discountAmount: posDiscount.discountAmount,
         deliveryFee: restaurant.deliveryFee,
         freeDeliveryAbove: restaurant.freeDeliveryAbove,
         packagingFee: restaurant.packagingFee,
@@ -331,6 +371,7 @@ export function CounterPosTab({
       }),
     [
       subtotal,
+      posDiscount.discountAmount,
       restaurant.deliveryFee,
       restaurant.freeDeliveryAbove,
       restaurant.packagingFee,
@@ -497,10 +538,17 @@ export function CounterPosTab({
         paymentMethod: effectivePaymentMethod,
         paymentStatus,
         upiRef: effectivePaymentMethod === 'upi_qr' ? upiRef.trim() : undefined,
+        couponCode:
+          couponsAutoDiscountsEnabled &&
+          posDiscount.appliedCoupon &&
+          !posDiscount.autoDiscountApplied
+            ? posDiscount.appliedCoupon.code
+            : undefined,
         paymentSplits: builtPaymentSplits,
       });
 
       setPosCart([]);
+      setSelectedCouponCode('');
       setTableNumber('');
       setCustomerName('');
       setCustomerPhone('');
@@ -1167,10 +1215,42 @@ export function CounterPosTab({
 
           {/* Live CGST / SGST Breakdown */}
           <div className="pt-3 border-t border-dashed border-zinc-200 space-y-1 text-xs text-zinc-600 tabular-nums">
+            {couponsAutoDiscountsEnabled && liveCoupons.length > 0 && (
+              <div className="pb-2 space-y-1.5">
+                <select
+                  value={selectedCouponCode}
+                  onChange={(e) => setSelectedCouponCode(e.target.value)}
+                  aria-label="Apply promo code"
+                  data-testid="pos-coupon-select"
+                  className="w-full h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-[11px] font-medium text-zinc-800"
+                >
+                  <option value="">Auto-best offer (if eligible)</option>
+                  {liveCoupons
+                    .filter((c) => !c.isAutoApply)
+                    .map((c) => (
+                      <option key={c.id} value={c.code}>
+                        {c.code} — {c.title || (c.discountType === 'percent' ? `${c.value}% off` : `₹${c.value} off`)}
+                      </option>
+                    ))}
+                </select>
+                {posDiscount.discountAmount > 0 && (
+                  <p className="text-[10px] font-semibold text-emerald-700">
+                    {posDiscount.autoDiscountApplied ? 'Auto-Applied: ' : 'Applied: '}
+                    {posDiscount.appliedDiscountLabel} (−{formatINR(posDiscount.discountAmount)})
+                  </p>
+                )}
+              </div>
+            )}
             <div className="flex justify-between">
               <span>Subtotal</span>
               <span className="font-medium text-zinc-800">{formatINR(bill.subtotal)}</span>
             </div>
+            {bill.discountAmount && bill.discountAmount > 0 ? (
+              <div className="flex justify-between text-emerald-700 font-semibold">
+                <span>{posDiscount.appliedDiscountLabel || 'Offer Discount'}</span>
+                <span>-{formatINR(bill.discountAmount)}</span>
+              </div>
+            ) : null}
             <div className="flex justify-between">
               <span>Packaging Fee</span>
               <span>{formatINR(bill.packagingFee)}</span>

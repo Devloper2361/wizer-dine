@@ -1159,78 +1159,41 @@ ON CONFLICT (id) DO UPDATE SET
   variants = EXCLUDED.variants,
   addons = EXCLUDED.addons;
 
--- 4. COUPONS (2 active promo codes per restaurant)
+-- 4. COUPONS (2 manual codes + 1 min-cart auto-discount + 1 happy hour per restaurant)
 INSERT INTO public.coupons (
-  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
-) VALUES (
-  'cpn_sr_direct10', 'rest_spice_route', 'DIRECT10', 'percent', 10.00, 199.00, true, now() - interval '20 days'
-)
+  id, restaurant_id, code, title, description, discount_type, value, max_discount, min_order_amount,
+  is_auto_apply, is_happy_hour, happy_hour_start, happy_hour_end, active_days, applicable_order_types,
+  usage_limit, usage_count, priority, is_active, created_at
+) VALUES
+  ('cpn_sr_direct10', 'rest_spice_route', 'DIRECT10', 'Direct Order 10% Off', 'Save 10% on direct orders above ₹199 (max ₹120).', 'percent', 10.00, 120.00, 199.00, false, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 0, 14, 10, true, now() - interval '20 days'),
+  ('cpn_sr_thali50', 'rest_spice_route', 'THALI50', 'Flat ₹50 Off Thali Combos', 'Instant ₹50 savings on orders ₹299 and above.', 'flat', 50.00, 0.00, 299.00, false, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 100, 22, 15, true, now() - interval '15 days'),
+  ('cpn_sr_auto599', 'rest_spice_route', 'FEAST75', 'Family Feast Auto-Save', 'Auto-applied flat ₹75 off on carts ₹599 or more.', 'flat', 75.00, 0.00, 599.00, true, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY['delivery','pickup']::text[], 0, 9, 25, true, now() - interval '10 days'),
+  ('cpn_sr_hh_dinner', 'rest_spice_route', 'EARLYBIRD20', 'Early Dinner Happy Hour', '20% off up to ₹150 every evening 5:00–7:30 PM IST.', 'percent', 20.00, 150.00, 249.00, true, true, '17:00', '19:30', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 200, 18, 30, true, now() - interval '8 days'),
+  ('cpn_bc_brew15', 'rest_brew_crumb', 'BREW15', 'Fresh Brew 15% Off', '15% off coffee & bakery orders above ₹199 (max ₹100).', 'percent', 15.00, 100.00, 199.00, false, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 0, 11, 10, true, now() - interval '18 days'),
+  ('cpn_bc_combo100', 'rest_brew_crumb', 'COMBO100', 'Cafe Combo ₹100 Off', 'Save ₹100 flat on brunch & combo spreads ₹499+.', 'flat', 100.00, 0.00, 499.00, false, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 75, 16, 15, true, now() - interval '12 days'),
+  ('cpn_bc_auto499', 'rest_brew_crumb', 'CAFETREAT60', 'Bakery Box Auto-Discount', 'Automatically get ₹60 off carts ₹499 and above.', 'flat', 60.00, 0.00, 499.00, true, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 0, 7, 20, true, now() - interval '7 days'),
+  ('cpn_bc_hh_coffee', 'rest_brew_crumb', 'BREW25HH', 'Afternoon Coffee Happy Hour', '25% off up to ₹125 between 3:00–6:00 PM IST.', 'percent', 25.00, 125.00, 199.00, true, true, '15:00', '18:00', ARRAY[1,2,3,4,5,6], ARRAY[]::text[], 150, 12, 30, true, now() - interval '5 days'),
+  ('cpn_nb_biryani20', 'rest_nizams_biryani', 'BIRYANI20', 'Royal Biryani 20% Off', 'Enjoy 20% off up to ₹160 on orders ₹399+.', 'percent', 20.00, 160.00, 399.00, false, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 0, 19, 10, true, now() - interval '16 days'),
+  ('cpn_nb_handi100', 'rest_nizams_biryani', 'HANDI100', 'Family Handi ₹100 Off', 'Flat ₹100 off on dum biryani handi orders ₹699+.', 'flat', 100.00, 0.00, 699.00, false, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 120, 24, 15, true, now() - interval '10 days'),
+  ('cpn_nb_auto699', 'rest_nizams_biryani', 'DAWAT100', 'Dawat Auto-Save ₹100', 'Auto-applied flat ₹100 off on family carts ₹699+.', 'flat', 100.00, 0.00, 699.00, true, false, '', '', ARRAY[0,1,2,3,4,5,6], ARRAY['delivery','pickup']::text[], 0, 15, 25, true, now() - interval '9 days'),
+  ('cpn_nb_hh_lunch', 'rest_nizams_biryani', 'LUNCHFEAST15', 'Midday Dum Happy Hour', '15% off up to ₹140 during lunch 12:00–3:00 PM IST.', 'percent', 15.00, 140.00, 299.00, true, true, '12:00', '15:00', ARRAY[0,1,2,3,4,5,6], ARRAY[]::text[], 250, 27, 30, true, now() - interval '6 days')
 ON CONFLICT (id) DO UPDATE SET
   restaurant_id = EXCLUDED.restaurant_id,
   code = EXCLUDED.code,
+  title = EXCLUDED.title,
+  description = EXCLUDED.description,
   discount_type = EXCLUDED.discount_type,
   value = EXCLUDED.value,
+  max_discount = EXCLUDED.max_discount,
   min_order_amount = EXCLUDED.min_order_amount,
-  is_active = EXCLUDED.is_active;
-INSERT INTO public.coupons (
-  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
-) VALUES (
-  'cpn_sr_thali50', 'rest_spice_route', 'THALI50', 'flat', 50.00, 299.00, true, now() - interval '15 days'
-)
-ON CONFLICT (id) DO UPDATE SET
-  restaurant_id = EXCLUDED.restaurant_id,
-  code = EXCLUDED.code,
-  discount_type = EXCLUDED.discount_type,
-  value = EXCLUDED.value,
-  min_order_amount = EXCLUDED.min_order_amount,
-  is_active = EXCLUDED.is_active;
-INSERT INTO public.coupons (
-  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
-) VALUES (
-  'cpn_bc_brew15', 'rest_brew_crumb', 'BREW15', 'percent', 15.00, 199.00, true, now() - interval '18 days'
-)
-ON CONFLICT (id) DO UPDATE SET
-  restaurant_id = EXCLUDED.restaurant_id,
-  code = EXCLUDED.code,
-  discount_type = EXCLUDED.discount_type,
-  value = EXCLUDED.value,
-  min_order_amount = EXCLUDED.min_order_amount,
-  is_active = EXCLUDED.is_active;
-INSERT INTO public.coupons (
-  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
-) VALUES (
-  'cpn_bc_combo100', 'rest_brew_crumb', 'COMBO100', 'flat', 100.00, 499.00, true, now() - interval '12 days'
-)
-ON CONFLICT (id) DO UPDATE SET
-  restaurant_id = EXCLUDED.restaurant_id,
-  code = EXCLUDED.code,
-  discount_type = EXCLUDED.discount_type,
-  value = EXCLUDED.value,
-  min_order_amount = EXCLUDED.min_order_amount,
-  is_active = EXCLUDED.is_active;
-INSERT INTO public.coupons (
-  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
-) VALUES (
-  'cpn_nb_biryani20', 'rest_nizams_biryani', 'BIRYANI20', 'percent', 20.00, 399.00, true, now() - interval '16 days'
-)
-ON CONFLICT (id) DO UPDATE SET
-  restaurant_id = EXCLUDED.restaurant_id,
-  code = EXCLUDED.code,
-  discount_type = EXCLUDED.discount_type,
-  value = EXCLUDED.value,
-  min_order_amount = EXCLUDED.min_order_amount,
-  is_active = EXCLUDED.is_active;
-INSERT INTO public.coupons (
-  id, restaurant_id, code, discount_type, value, min_order_amount, is_active, created_at
-) VALUES (
-  'cpn_nb_handi100', 'rest_nizams_biryani', 'HANDI100', 'flat', 100.00, 699.00, true, now() - interval '10 days'
-)
-ON CONFLICT (id) DO UPDATE SET
-  restaurant_id = EXCLUDED.restaurant_id,
-  code = EXCLUDED.code,
-  discount_type = EXCLUDED.discount_type,
-  value = EXCLUDED.value,
-  min_order_amount = EXCLUDED.min_order_amount,
+  is_auto_apply = EXCLUDED.is_auto_apply,
+  is_happy_hour = EXCLUDED.is_happy_hour,
+  happy_hour_start = EXCLUDED.happy_hour_start,
+  happy_hour_end = EXCLUDED.happy_hour_end,
+  active_days = EXCLUDED.active_days,
+  applicable_order_types = EXCLUDED.applicable_order_types,
+  usage_limit = EXCLUDED.usage_limit,
+  priority = EXCLUDED.priority,
   is_active = EXCLUDED.is_active;
 
 -- 5. RESTAURANT TABLES (Tables 1-6 per restaurant with unique 16-char QR tokens)
@@ -2990,5 +2953,58 @@ ON CONFLICT (id) DO UPDATE SET
   amount = EXCLUDED.amount,
   transaction_ref = EXCLUDED.transaction_ref,
   paid_at = EXCLUDED.paid_at;
+
+INSERT INTO public.customer_saved_addresses (
+  id, restaurant_id, customer_phone, label, address_line, landmark, pincode, is_default
+) VALUES
+  ('addr_sr_home_1', 'rest_spice_route', '9876500001', 'Home', '42, Palm Grove Residency, 100 Feet Road, Indiranagar, Bengaluru', 'Near CMH Metro Gate 2', '560038', true),
+  ('addr_sr_work_1', 'rest_spice_route', '9876500001', 'Work', 'WeWork Galaxy, 43 Residency Road, Shanthala Nagar, Bengaluru', 'Opposite Bishop Cotton Boys School', '560025', false),
+  ('addr_bc_home_1', 'rest_brew_crumb', '9876500001', 'Home', '12B Seafront Apartments, Carter Road, Bandra West, Mumbai', 'Near Jogger Park Entrance', '400050', true),
+  ('addr_bc_work_1', 'rest_brew_crumb', '9876500001', 'Work', 'Tower 4, One BKC, G Block, Bandra Kurla Complex, Mumbai', 'Beside Trident Hotel', '400051', false),
+  ('addr_nb_home_1', 'rest_nizams_biryani', '9876500001', 'Home', 'Plot 88, Road No. 10, Banjara Hills, Hyderabad', 'Behind GVK One Mall', '500034', true),
+  ('addr_nb_work_1', 'rest_nizams_biryani', '9876500001', 'Work', 'Cyber Towers Phase 2, HITEC City, Madhapur, Hyderabad', 'Near Shilparamam Craft Village', '500081', false)
+ON CONFLICT (id) DO UPDATE SET
+  address_line = EXCLUDED.address_line,
+  landmark = EXCLUDED.landmark,
+  pincode = EXCLUDED.pincode,
+  is_default = EXCLUDED.is_default;
+
+INSERT INTO public.customer_favorites (
+  id, restaurant_id, customer_phone, menu_item_id
+) VALUES
+  ('fav_sr_1', 'rest_spice_route', '9876500001', 'item_sr_paneer_tikka'),
+  ('fav_sr_2', 'rest_spice_route', '9876500001', 'item_sr_paneer_bm'),
+  ('fav_sr_3', 'rest_spice_route', '9876500001', 'item_sr_garlic_naan'),
+  ('fav_sr_4', 'rest_spice_route', '9876500001', 'item_sr_mango_lassi'),
+  ('fav_bc_1', 'rest_brew_crumb', '9876500001', 'item_bc_cappuccino'),
+  ('fav_bc_2', 'rest_brew_crumb', '9876500001', 'item_bc_croissant'),
+  ('fav_bc_3', 'rest_brew_crumb', '9876500001', 'item_bc_cold_coffee'),
+  ('fav_bc_4', 'rest_brew_crumb', '9876500001', 'item_bc_biscoff_cheesecake'),
+  ('fav_nb_1', 'rest_nizams_biryani', '9876500001', 'item_nb_chicken_dum'),
+  ('fav_nb_2', 'rest_nizams_biryani', '9876500001', 'item_nb_salan'),
+  ('fav_nb_3', 'rest_nizams_biryani', '9876500001', 'item_nb_shahi_tukda')
+ON CONFLICT (restaurant_id, customer_phone, menu_item_id) DO NOTHING;
+
+INSERT INTO public.loyalty_transactions (
+  id, restaurant_id, customer_phone, order_id, tx_type, amount, balance_after, note, created_at
+) VALUES
+  ('ltx_sr_1', 'rest_spice_route', '9876500001', null, 'cashback_earn', 42.50, 42.50, '5% cashback on ORD-1292', now() - interval '12 days'),
+  ('ltx_sr_2', 'rest_spice_route', '9876500001', null, 'cashback_earn', 53.00, 95.50, '5% cashback on ORD-1291', now() - interval '6 days'),
+  ('ltx_sr_3', 'rest_spice_route', '9876500001', null, 'referral_referrer_bonus', 50.00, 145.50, 'Referral bonus (SPICE-0001)', now() - interval '3 days'),
+  ('ltx_bc_1', 'rest_brew_crumb', '9876500001', null, 'cashback_earn', 34.00, 34.00, '5% cashback on ORD-2292', now() - interval '11 days'),
+  ('ltx_bc_2', 'rest_brew_crumb', '9876500001', null, 'cashback_earn', 34.00, 68.00, '5% cashback on ORD-2291', now() - interval '5 days'),
+  ('ltx_bc_3', 'rest_brew_crumb', '9876500001', null, 'referral_referrer_bonus', 50.00, 118.00, 'Referral bonus (BREWC-0001)', now() - interval '2 days'),
+  ('ltx_nb_1', 'rest_nizams_biryani', '9876500001', null, 'cashback_earn', 38.00, 38.00, '5% cashback on ORD-3292', now() - interval '9 days'),
+  ('ltx_nb_2', 'rest_nizams_biryani', '9876500001', null, 'cashback_earn', 44.00, 82.00, '5% cashback on ORD-3291', now() - interval '4 days'),
+  ('ltx_nb_3', 'rest_nizams_biryani', '9876500001', null, 'referral_referrer_bonus', 50.00, 132.00, 'Referral bonus (NIZAM-0001)', now() - interval '1 day')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.customer_referrals (
+  id, restaurant_id, referral_code, referrer_phone, referee_phone, order_id, referrer_credit, referee_credit, created_at
+) VALUES
+  ('ref_sr_1', 'rest_spice_route', 'SPICE-0001', '9876500001', '9876509101', null, 50.00, 50.00, now() - interval '3 days'),
+  ('ref_bc_1', 'rest_brew_crumb', 'BREWC-0001', '9876500001', '9876509201', null, 50.00, 50.00, now() - interval '2 days'),
+  ('ref_nb_1', 'rest_nizams_biryani', 'NIZAM-0001', '9876500001', '9876509301', null, 50.00, 50.00, now() - interval '1 day')
+ON CONFLICT (restaurant_id, referee_phone) DO NOTHING;
 
 COMMIT;

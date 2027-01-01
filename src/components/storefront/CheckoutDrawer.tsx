@@ -30,7 +30,24 @@ import {
   Truck,
   CalendarClock,
   CreditCard,
+  Home,
+  Briefcase,
+  Bookmark,
 } from 'lucide-react';
+import { dataService } from '@/src/services/dataService';
+import {
+  ALLOWED_ADDRESS_LABELS,
+  normalizeCustomerPhone,
+} from '@/src/lib/customerQuickReorder';
+import {
+  computeMaxRedeemableAmount,
+  normalizeReferralCode,
+} from '@/src/lib/loyaltyWallet';
+import {
+  formatOfferBadge,
+  getCouponLifecycleStatus,
+  selectBestDiscount,
+} from '@/src/lib/couponsEngine';
 import {
   generatePickupSlots,
   normalizePickupConfig,
@@ -66,9 +83,12 @@ import {
 import { FoodTypeBadge, SafeFoodImage } from '@/src/components/shared/FoodIndicators';
 import { OrderTrackerView } from '@/src/components/storefront/OrderTrackerView';
 import type {
+  AddressLabel,
   CartItem,
   Category,
   Coupon,
+  CustomerLoyaltySummary,
+  CustomerSavedAddress,
   MenuItem,
   Order,
   OrderItem,
@@ -101,6 +121,13 @@ interface CheckoutDrawerProps {
   dineInEnabled?: boolean;
   orderLiveTrackingEnabled?: boolean;
   paymentsSplitEnabled?: boolean;
+  customerQuickReorderEnabled?: boolean;
+  loyaltyWalletEnabled?: boolean;
+  couponsAutoDiscountsEnabled?: boolean;
+  prefillCouponCode?: string;
+  linkedPhone?: string;
+  savedAddresses?: CustomerSavedAddress[];
+  onSavedAddressesChange?: (addresses: CustomerSavedAddress[]) => void;
   orderingBlockedReason: string | null;
   onClose: () => void;
   onSwitchToTracker?: () => void;
@@ -124,6 +151,8 @@ interface CheckoutDrawerProps {
     paymentMethod: PaymentMethod;
     upiRef?: string;
     couponCode?: string;
+    referralCode?: string;
+    referralDiscount?: number;
     loyaltyRedeemed?: number;
     isScheduled?: boolean;
     scheduledFor?: string;
@@ -172,6 +201,13 @@ export function CheckoutDrawer({
   dineInEnabled = true,
   orderLiveTrackingEnabled = true,
   paymentsSplitEnabled = true,
+  customerQuickReorderEnabled = true,
+  loyaltyWalletEnabled = true,
+  couponsAutoDiscountsEnabled = true,
+  prefillCouponCode = '',
+  linkedPhone = '',
+  savedAddresses = [],
+  onSavedAddressesChange,
   orderingBlockedReason,
   onClose,
   onSwitchToTracker,
@@ -318,19 +354,102 @@ export function CheckoutDrawer({
   const [showStaticQr, setShowStaticQr] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerPhone, setCustomerPhone] = useState(() => linkedPhone);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryLandmark, setDeliveryLandmark] = useState('');
   const [deliveryPincode, setDeliveryPincode] = useState('');
   const [deliveryInstructions, setDeliveryInstructions] = useState('');
+  const [saveAddressForNext, setSaveAddressForNext] = useState(false);
+  const [saveAddressLabel, setSaveAddressLabel] = useState<AddressLabel>('Home');
+  const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string>('');
+  const [savedAddressBusyId, setSavedAddressBusyId] = useState<string | null>(null);
+  const [savedAddressNotice, setSavedAddressNotice] = useState('');
   const [dineInPin, setDineInPin] = useState('');
-  const [couponInput, setCouponInput] = useState('');
+  const [couponInput, setCouponInput] = useState(prefillCouponCode || '');
   const [appliedCouponCode, setAppliedCouponCode] = useState<string>('');
   const [couponError, setCouponError] = useState('');
+  const [lastPrefillUsed, setLastPrefillUsed] = useState<string>(prefillCouponCode || '');
+  if (prefillCouponCode && prefillCouponCode !== lastPrefillUsed) {
+    setLastPrefillUsed(prefillCouponCode);
+    setCouponInput(prefillCouponCode);
+  }
   const [redeemLoyalty, setRedeemLoyalty] = useState(false);
+  const [loyaltySummary, setLoyaltySummary] = useState<CustomerLoyaltySummary | null>(null);
+  const [referralInput, setReferralInput] = useState('');
+  const [appliedReferral, setAppliedReferral] = useState<{
+    code: string;
+    discountAmount: number;
+  } | null>(null);
+  const [referralError, setReferralError] = useState('');
+  const [referralApplying, setReferralApplying] = useState(false);
   const [formError, setFormError] = useState('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+
+  const activeAddressPhone = useMemo(
+    () => normalizeCustomerPhone(customerPhone) || normalizeCustomerPhone(linkedPhone) || '',
+    [customerPhone, linkedPhone]
+  );
+
+  const handleApplySavedAddress = (addr: CustomerSavedAddress) => {
+    setDeliveryAddress(addr.addressLine);
+    setDeliveryLandmark(addr.landmark || '');
+    setDeliveryPincode(addr.pincode || '');
+    setSelectedSavedAddressId(addr.id);
+    setSaveAddressForNext(false);
+    setSavedAddressNotice(`Filled "${addr.label}" address.`);
+  };
+
+  const handleSetDefaultSavedAddress = async (addr: CustomerSavedAddress) => {
+    const phone = activeAddressPhone || addr.customerPhone;
+    if (!phone) return;
+    setSavedAddressBusyId(addr.id);
+    setSavedAddressNotice('');
+    try {
+      const res = await dataService.saveCustomerSavedAddress(restaurant.id, {
+        phone,
+        id: addr.id,
+        label: addr.label,
+        addressLine: addr.addressLine,
+        landmark: addr.landmark,
+        pincode: addr.pincode,
+        isDefault: true,
+      });
+      onSavedAddressesChange?.(res.savedAddresses);
+      setSavedAddressNotice(`"${addr.label}" set as default.`);
+    } catch (err) {
+      setSavedAddressNotice(
+        err instanceof Error ? err.message : 'Could not update default address.'
+      );
+    } finally {
+      setSavedAddressBusyId(null);
+    }
+  };
+
+  const handleDeleteSavedAddress = async (addr: CustomerSavedAddress) => {
+    const phone = activeAddressPhone || addr.customerPhone;
+    if (!phone) return;
+    setSavedAddressBusyId(addr.id);
+    setSavedAddressNotice('');
+    try {
+      const updatedAddresses = await dataService.deleteCustomerSavedAddress(
+        restaurant.id,
+        addr.id,
+        phone
+      );
+      onSavedAddressesChange?.(updatedAddresses);
+      if (selectedSavedAddressId === addr.id) {
+        setSelectedSavedAddressId('');
+      }
+      setSavedAddressNotice(`Removed "${addr.label}" address.`);
+    } catch (err) {
+      setSavedAddressNotice(
+        err instanceof Error ? err.message : 'Could not delete saved address.'
+      );
+    } finally {
+      setSavedAddressBusyId(null);
+    }
+  };
 
   const allowedPincodes = useMemo(
     () => normalizeServiceablePincodes(restaurant.serviceablePincodes),
@@ -385,26 +504,75 @@ export function CheckoutDrawer({
   );
 
   const activeCoupons = useMemo(
-    () => coupons.filter((c) => c.isActive),
-    [coupons]
-  );
-
-  const matchedCoupon = useMemo(() => {
-    if (!appliedCouponCode) return null;
-    const norm = normalizeCouponCode(appliedCouponCode);
-    return coupons.find((c) => normalizeCouponCode(c.code) === norm) || null;
-  }, [coupons, appliedCouponCode]);
-
-  const couponValidation = useMemo(
     () =>
-      matchedCoupon
-        ? validateAndCalculateCoupon(matchedCoupon, subtotal)
-        : { valid: false, discount: 0, reason: null },
-    [matchedCoupon, subtotal]
+      couponsAutoDiscountsEnabled
+        ? coupons.filter((c) => getCouponLifecycleStatus(c) === 'live')
+        : [],
+    [coupons, couponsAutoDiscountsEnabled]
   );
 
-  const loyaltyPct =
-    restaurant.loyaltyEnabled === false ? 0 : restaurant.loyaltyPercent ?? 5;
+  const discountSelection = useMemo(() => {
+    if (!couponsAutoDiscountsEnabled) {
+      return {
+        appliedCoupon: null,
+        discountPaise: 0,
+        discountAmount: 0,
+        autoDiscountApplied: false,
+        appliedDiscountLabel: '',
+        betterAutoAlternative: null,
+        nextAutoDiscountHint: null,
+      };
+    }
+    return selectBestDiscount({
+      coupons,
+      manualCode: appliedCouponCode || undefined,
+      orderType,
+      subtotal,
+    });
+  }, [coupons, couponsAutoDiscountsEnabled, appliedCouponCode, orderType, subtotal]);
+
+  const matchedCoupon = discountSelection.appliedCoupon;
+  const couponValidation = useMemo(
+    () => ({
+      valid: Boolean(discountSelection.appliedCoupon && discountSelection.discountAmount > 0),
+      discount: discountSelection.discountAmount,
+      reason: discountSelection.manualError?.reason ?? null,
+    }),
+    [discountSelection]
+  );
+
+  const effectiveLoyaltyPhone = useMemo(
+    () => normalizeCustomerPhone(customerPhone) || normalizeCustomerPhone(linkedPhone) || '',
+    [customerPhone, linkedPhone]
+  );
+
+  React.useEffect(() => {
+    if (!open || !loyaltyWalletEnabled || !effectiveLoyaltyPhone) return;
+    let cancelled = false;
+    dataService
+      .fetchCustomerLoyaltySummary(restaurant.id, effectiveLoyaltyPhone)
+      .then((summary) => {
+        if (!cancelled) setLoyaltySummary(summary);
+      })
+      .catch(() => {
+        if (!cancelled) setLoyaltySummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, loyaltyWalletEnabled, restaurant.id, effectiveLoyaltyPhone]);
+
+  const effectiveLoyaltyEnabled =
+    loyaltyWalletEnabled &&
+    (loyaltySummary ? loyaltySummary.loyaltyEnabled : restaurant.loyaltyEnabled !== false);
+  const effectiveReferralEnabled =
+    loyaltyWalletEnabled &&
+    (loyaltySummary ? loyaltySummary.referralEnabled : restaurant.referralEnabled !== false);
+  const loyaltyPct = !effectiveLoyaltyEnabled
+    ? 0
+    : loyaltySummary?.loyaltyPercent ?? restaurant.loyaltyPercent ?? 5;
+  const maxRedemptionPct =
+    loyaltySummary?.maxRedemptionPercent ?? restaurant.loyaltyMaxRedemptionPercent ?? 30;
 
   const customerProfile = useMemo(
     () =>
@@ -412,29 +580,92 @@ export function CheckoutDrawer({
     [orders, restaurant.id, customerPhone, loyaltyPct]
   );
 
-  const availableLoyalty =
-    restaurant.loyaltyEnabled !== false && customerProfile
-      ? customerProfile.loyaltyBalance
-      : 0;
+  const availableLoyalty = !effectiveLoyaltyEnabled
+    ? 0
+    : loyaltySummary
+      ? loyaltySummary.balance
+      : customerProfile
+        ? customerProfile.loyaltyBalance
+        : 0;
+
+  const activeReferralDiscount =
+    effectiveReferralEnabled && appliedReferral ? appliedReferral.discountAmount : 0;
+
+  const postCouponAndReferralSubtotal = Math.max(
+    0,
+    subtotal -
+      (couponValidation.valid ? couponValidation.discount : 0) -
+      activeReferralDiscount
+  );
+
+  const maxRedeemableNow = effectiveLoyaltyEnabled
+    ? computeMaxRedeemableAmount({
+        availableBalance: availableLoyalty,
+        postCouponSubtotal: postCouponAndReferralSubtotal,
+        maxRedemptionPercent: maxRedemptionPct,
+      })
+    : 0;
+
+  const handleApplyReferralCode = async () => {
+    const code = normalizeReferralCode(referralInput);
+    if (!code) {
+      setReferralError('Enter a friend’s referral code.');
+      return;
+    }
+    const phone = effectiveLoyaltyPhone;
+    if (!phone) {
+      setReferralError('Enter your 10-digit mobile number first.');
+      return;
+    }
+    setReferralApplying(true);
+    setReferralError('');
+    try {
+      const result = await dataService.validateReferralCode(restaurant.id, {
+        phone,
+        referralCode: code,
+        subtotal,
+      });
+      if (!result.valid) {
+        setAppliedReferral(null);
+        setReferralError(result.error);
+      } else {
+        setAppliedReferral({
+          code: result.referralCode,
+          discountAmount: result.refereeDiscount,
+        });
+        setReferralInput(result.referralCode);
+        setReferralError('');
+      }
+    } catch (err) {
+      setAppliedReferral(null);
+      setReferralError(
+        err instanceof Error ? err.message : 'Could not validate referral code.'
+      );
+    } finally {
+      setReferralApplying(false);
+    }
+  };
 
   const bill = useMemo(
     () =>
       calculateBill({
         subtotal,
         discountAmount: couponValidation.valid ? couponValidation.discount : 0,
+        referralDiscount: activeReferralDiscount,
         deliveryFee: restaurant.deliveryFee,
         freeDeliveryAbove: freeDeliveryThreshold,
         packagingFee: restaurant.packagingFee,
         serviceChargePercent: restaurant.dineInServiceChargePercent,
         gstPercent: restaurant.gstPercent,
         orderType,
-        loyaltyRedeemed: redeemLoyalty ? availableLoyalty : 0,
+        loyaltyRedeemed: redeemLoyalty ? maxRedeemableNow : 0,
         loyaltyPercent: loyaltyPct,
       }),
     [
       subtotal,
       couponValidation.valid,
       couponValidation.discount,
+      activeReferralDiscount,
       restaurant.deliveryFee,
       freeDeliveryThreshold,
       restaurant.packagingFee,
@@ -442,7 +673,7 @@ export function CheckoutDrawer({
       restaurant.gstPercent,
       orderType,
       redeemLoyalty,
-      availableLoyalty,
+      maxRedeemableNow,
       loyaltyPct,
     ]
   );
@@ -507,22 +738,40 @@ export function CheckoutDrawer({
     }
   };
 
-  const handleApplyCouponCode = (rawCode: string) => {
+  const handleApplyCouponCode = async (rawCode: string) => {
+    if (!couponsAutoDiscountsEnabled) return;
     const cleaned = normalizeCouponCode(rawCode);
     if (!cleaned) {
       setCouponError('Enter a coupon code to apply.');
       return;
     }
-    const found = coupons.find((c) => normalizeCouponCode(c.code) === cleaned);
-    const check = validateAndCalculateCoupon(found, subtotal);
-    if (!check.valid || !found) {
-      setCouponError(check.reason || 'Coupon code is not valid.');
-      setAppliedCouponCode('');
+    try {
+      const serverCheck = await dataService.validateOfferCode(restaurant.id, {
+        code: cleaned,
+        orderType,
+        subtotal,
+      });
+      if (!serverCheck.valid) {
+        setCouponError(serverCheck.error);
+        setAppliedCouponCode('');
+        return;
+      }
+      setCouponError('');
+      setCouponInput(serverCheck.code);
+      setAppliedCouponCode(serverCheck.code);
       return;
+    } catch {
+      const found = coupons.find((c) => normalizeCouponCode(c.code) === cleaned);
+      const check = validateAndCalculateCoupon(found, subtotal);
+      if (!check.valid || !found) {
+        setCouponError(check.reason || 'Coupon code is not valid.');
+        setAppliedCouponCode('');
+        return;
+      }
+      setCouponError('');
+      setCouponInput(found.code);
+      setAppliedCouponCode(found.code);
     }
-    setCouponError('');
-    setCouponInput(found.code);
-    setAppliedCouponCode(found.code);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -618,15 +867,57 @@ export function CheckoutDrawer({
             : undefined,
         paymentMethod: effectivePaymentMethod,
         upiRef: effectivePaymentMethod === 'upi_qr' ? upiRef.trim() : undefined,
-        couponCode: couponValidation.valid && matchedCoupon ? matchedCoupon.code : undefined,
-        loyaltyRedeemed: redeemLoyalty && availableLoyalty > 0 ? bill.loyaltyRedeemed : 0,
+        couponCode:
+          couponsAutoDiscountsEnabled &&
+          couponValidation.valid &&
+          matchedCoupon &&
+          !discountSelection.autoDiscountApplied
+            ? matchedCoupon.code
+            : undefined,
+        referralCode:
+          effectiveReferralEnabled && appliedReferral ? appliedReferral.code : undefined,
+        referralDiscount:
+          effectiveReferralEnabled && appliedReferral
+            ? appliedReferral.discountAmount
+            : 0,
+        loyaltyRedeemed:
+          effectiveLoyaltyEnabled && redeemLoyalty && maxRedeemableNow > 0
+            ? bill.loyaltyRedeemed
+            : 0,
       });
       setConfirmedOrder(created);
+      if (
+        customerQuickReorderEnabled &&
+        orderType === 'delivery' &&
+        saveAddressForNext &&
+        activeAddressPhone &&
+        deliveryAddress.trim().length >= 5
+      ) {
+        try {
+          const savedRes = await dataService.saveCustomerSavedAddress(restaurant.id, {
+            phone: activeAddressPhone,
+            label: saveAddressLabel,
+            addressLine: deliveryAddress.trim(),
+            landmark: sanitizeDeliveryLandmark(deliveryLandmark) || '',
+            pincode: sanitizeDeliveryPincode(deliveryPincode) || '',
+            isDefault: savedAddresses.length === 0,
+          });
+          onSavedAddressesChange?.(savedRes.savedAddresses);
+        } catch {
+          // Never fail a placed order if saving address hits max cap or feature toggle changed mid-checkout
+        }
+      }
       setAppliedCouponCode('');
       setCouponInput('');
+      setAppliedReferral(null);
+      setReferralInput('');
+      setReferralError('');
       setDeliveryLandmark('');
       setDeliveryPincode('');
       setDeliveryInstructions('');
+      setSaveAddressForNext(false);
+      setSelectedSavedAddressId('');
+      setSavedAddressNotice('');
       setDineInPin('');
       setRedeemLoyalty(false);
       setPickupTimingChoice(canPreorderWhenClosed ? 'scheduled' : 'asap');
@@ -1116,6 +1407,101 @@ export function CheckoutDrawer({
 
                     {orderType === 'delivery' && (
                       <div className="space-y-3 pt-1">
+                        {customerQuickReorderEnabled && savedAddresses.length > 0 && (
+                          <div
+                            data-testid="saved-addresses-section"
+                            className="space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                                <Bookmark className="w-3 h-3 text-slate-500" />
+                                Saved Addresses ({savedAddresses.length}/5)
+                              </span>
+                              {savedAddressNotice && (
+                                <span className="text-[10px] font-medium text-emerald-700">
+                                  {savedAddressNotice}
+                                </span>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 gap-2">
+                              {savedAddresses.map((addr) => {
+                                const selected = selectedSavedAddressId === addr.id;
+                                const busy = savedAddressBusyId === addr.id;
+                                const LabelIcon =
+                                  addr.label === 'Home'
+                                    ? Home
+                                    : addr.label === 'Work'
+                                      ? Briefcase
+                                      : MapPin;
+                                return (
+                                  <div
+                                    key={addr.id}
+                                    data-testid={`saved-address-card-${addr.id}`}
+                                    className={`rounded-xl border p-2.5 transition-all ${
+                                      selected
+                                        ? 'border-zinc-900 bg-zinc-50 ring-1 ring-zinc-900/10'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleApplySavedAddress(addr)}
+                                        className="flex-1 min-w-0 text-left"
+                                      >
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <LabelIcon className="w-3 h-3 text-slate-600 shrink-0" />
+                                          <span className="text-[11px] font-bold text-slate-900">
+                                            {addr.label}
+                                          </span>
+                                          {addr.isDefault && (
+                                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/80 text-[9px] font-bold text-emerald-800 uppercase tracking-wide">
+                                              Default
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2 leading-snug">
+                                          {addr.addressLine}
+                                        </p>
+                                        {(addr.landmark || addr.pincode) && (
+                                          <p className="text-[10px] text-slate-400 mt-0.5">
+                                            {[addr.landmark, addr.pincode ? `PIN ${addr.pincode}` : '']
+                                              .filter(Boolean)
+                                              .join(' · ')}
+                                          </p>
+                                        )}
+                                      </button>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        {!addr.isDefault && (
+                                          <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => void handleSetDefaultSavedAddress(addr)}
+                                            aria-label={`Set ${addr.label} as default address`}
+                                            className="px-1.5 py-1 rounded-md border border-slate-200 text-[9px] font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                                          >
+                                            Set Default
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() => void handleDeleteSavedAddress(addr)}
+                                          aria-label={`Delete ${addr.label} address`}
+                                          data-testid={`delete-saved-address-${addr.id}`}
+                                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition-colors"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
                         <div className="space-y-1">
                           <label
                             htmlFor="cust-address"
@@ -1129,7 +1515,10 @@ export function CheckoutDrawer({
                             type="text"
                             required
                             value={deliveryAddress}
-                            onChange={(e) => setDeliveryAddress(e.target.value)}
+                            onChange={(e) => {
+                              setDeliveryAddress(e.target.value);
+                              setSelectedSavedAddressId('');
+                            }}
                             placeholder="Flat / House No., Building, Street"
                             className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                           />
@@ -1201,6 +1590,45 @@ export function CheckoutDrawer({
                             )}
                           </div>
                         </div>
+
+                        {customerQuickReorderEnabled &&
+                          !selectedSavedAddressId &&
+                          savedAddresses.length < 5 && (
+                            <div
+                              data-testid="save-address-option"
+                              className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2.5 space-y-2"
+                            >
+                              <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-800">
+                                <input
+                                  type="checkbox"
+                                  data-testid="save-address-checkbox"
+                                  checked={saveAddressForNext}
+                                  onChange={(e) => setSaveAddressForNext(e.target.checked)}
+                                  className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900/20"
+                                />
+                                Save this address for next time
+                              </label>
+                              {saveAddressForNext && (
+                                <div className="flex items-center gap-1.5 pl-5">
+                                  {ALLOWED_ADDRESS_LABELS.map((lbl) => (
+                                    <button
+                                      key={lbl}
+                                      type="button"
+                                      data-testid={`save-address-label-${lbl}`}
+                                      onClick={() => setSaveAddressLabel(lbl)}
+                                      className={`h-6 px-2.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                                        saveAddressLabel === lbl
+                                          ? 'bg-zinc-900 text-white border-zinc-900'
+                                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      {lbl}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
 
                         <div className="space-y-1.5">
                           <label
@@ -1316,9 +1744,12 @@ export function CheckoutDrawer({
                     </div>
 
                     {/* Returning Customer: Quick Reorder + Loyalty Wallet */}
-                    {customerProfile && (
+                    {(customerProfile || (loyaltyWalletEnabled && availableLoyalty > 0)) && (
                       <div className="space-y-2.5 pt-1">
-                        {onReorderItems && customerProfile.lastOrderItems.length > 0 && (
+                        {customerProfile &&
+                          customerQuickReorderEnabled &&
+                          onReorderItems &&
+                          customerProfile.lastOrderItems.length > 0 && (
                           <div
                             data-testid="quick-reorder-card"
                             className="rounded-2xl border border-stone-200/80 bg-white p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] flex items-center justify-between gap-3"
@@ -1344,7 +1775,7 @@ export function CheckoutDrawer({
                           </div>
                         )}
 
-                        {availableLoyalty > 0 && (
+                        {effectiveLoyaltyEnabled && availableLoyalty > 0 && (
                           <label
                             data-testid="loyalty-redeem-card"
                             className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
@@ -1359,12 +1790,12 @@ export function CheckoutDrawer({
                               </span>
                               <div className="min-w-0">
                                 <div className="text-xs font-bold text-zinc-900 tabular-nums">
-                                  Loyalty Balance: {formatINR(availableLoyalty)}
+                                  Use Wallet Cashback · {formatINR(availableLoyalty)} available
                                 </div>
-                                <div className="text-[11px] text-stone-500">
+                                <div className="text-[11px] text-stone-500 tabular-nums">
                                   {redeemLoyalty
-                                    ? `Redeeming ${formatINR(bill.loyaltyRedeemed ?? 0)} on this order`
-                                    : 'Tap to redeem on this order'}
+                                    ? `Redeeming ${formatINR(bill.loyaltyRedeemed ?? 0)} (max ${maxRedemptionPct}% of subtotal)`
+                                    : `Redeem up to ${formatINR(maxRedeemableNow)} (max ${maxRedemptionPct}% of subtotal)`}
                                 </div>
                               </div>
                             </div>
@@ -1380,13 +1811,98 @@ export function CheckoutDrawer({
                       </div>
                     )}
 
-                  {/* Apply Coupon & Active Offers */}
-                  {coupons.length > 0 && (
+                    {/* Refer-a-Friend Code Input (gated by loyaltyWalletEnabled & referralEnabled) */}
+                    {effectiveReferralEnabled && (
+                      <div className="space-y-2 pt-1" data-testid="checkout-referral-section">
+                        <span className="text-xs font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                          <Gift className="w-3.5 h-3.5 text-amber-600" />
+                          Have a Friend&apos;s Referral Code?
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={referralInput}
+                            onChange={(e) => setReferralInput(e.target.value.toUpperCase())}
+                            placeholder="e.g. SPICE-0001"
+                            disabled={Boolean(appliedReferral)}
+                            data-testid="referral-code-input"
+                            className="flex-1 h-9 px-3 rounded-xl border border-stone-200 bg-white text-xs font-mono uppercase text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 disabled:bg-stone-50"
+                          />
+                          {appliedReferral ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAppliedReferral(null);
+                                setReferralInput('');
+                                setReferralError('');
+                              }}
+                              data-testid="referral-remove-btn"
+                              className="h-9 px-3 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 hover:bg-stone-50 whitespace-nowrap"
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={referralApplying}
+                              onClick={() => void handleApplyReferralCode()}
+                              data-testid="referral-apply-btn"
+                              className="h-9 px-4 rounded-xl bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              {referralApplying ? 'Checking...' : 'Apply'}
+                            </button>
+                          )}
+                        </div>
+                        {appliedReferral && (
+                          <p
+                            data-testid="referral-applied-notice"
+                            className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-xl px-3 py-1.5"
+                          >
+                            Referral code <strong>{appliedReferral.code}</strong> applied — saving{' '}
+                            {formatINR(appliedReferral.discountAmount)} on your 1st order!
+                          </p>
+                        )}
+                        {referralError && (
+                          <p
+                            data-testid="referral-error-notice"
+                            className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200/80 rounded-xl px-3 py-1.5"
+                          >
+                            {referralError}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                  {/* Apply Coupon, Auto-Discounts & Happy Hours (hidden completely when OFF) */}
+                  {couponsAutoDiscountsEnabled && coupons.length > 0 && (
                     <div className="space-y-2.5 pt-1" data-testid="checkout-coupons-section">
-                      <span className="text-xs font-bold text-zinc-900 inline-flex items-center gap-1.5">
-                        <Tag className="w-3.5 h-3.5 text-stone-400" />
-                        Offers &amp; Coupons
-                      </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                          <Tag className="w-3.5 h-3.5 text-stone-400" />
+                          Offers &amp; Coupons
+                        </span>
+                        {discountSelection.autoDiscountApplied && matchedCoupon && (
+                          <span
+                            data-testid="checkout-auto-applied-pill"
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700"
+                          >
+                            Auto-Applied
+                          </span>
+                        )}
+                      </div>
+
+                      {discountSelection.nextAutoDiscountHint && (
+                        <div
+                          data-testid="checkout-auto-discount-nudge"
+                          className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900 font-medium tabular-nums"
+                        >
+                          Add {formatINR(discountSelection.nextAutoDiscountHint.amountNeeded)} more to unlock{' '}
+                          <span className="font-bold">
+                            {discountSelection.nextAutoDiscountHint.potentialDiscountLabel}
+                          </span>{' '}
+                          ({discountSelection.nextAutoDiscountHint.title}) automatically!
+                        </div>
+                      )}
 
                       <div className="flex items-center gap-2">
                         <input
@@ -1398,7 +1914,7 @@ export function CheckoutDrawer({
                           data-testid="checkout-coupon-input"
                           className="flex-1 min-w-0 h-9 px-3 rounded-xl border border-stone-200/80 bg-white text-xs font-mono uppercase text-zinc-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
                         />
-                        {couponValidation.valid && matchedCoupon ? (
+                        {appliedCouponCode && couponValidation.valid && !discountSelection.autoDiscountApplied ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -1414,7 +1930,7 @@ export function CheckoutDrawer({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handleApplyCouponCode(couponInput)}
+                            onClick={() => void handleApplyCouponCode(couponInput)}
                             data-testid="apply-coupon-button"
                             className="h-9 px-3.5 rounded-xl bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 whitespace-nowrap"
                           >
@@ -1434,8 +1950,30 @@ export function CheckoutDrawer({
                           data-testid="coupon-applied-notice"
                           className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-xl px-3 py-2 tabular-nums"
                         >
-                          {matchedCoupon.code} applied! You saved {formatINR(couponValidation.discount)}
+                          {discountSelection.autoDiscountApplied
+                            ? `Auto-Applied: ${discountSelection.appliedDiscountLabel} (−${formatINR(couponValidation.discount)})`
+                            : `${discountSelection.appliedDiscountLabel || matchedCoupon.code} applied! You saved ${formatINR(couponValidation.discount)}`}
                         </p>
+                      )}
+
+                      {discountSelection.betterAutoAlternative && (
+                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-2 text-[11px] text-indigo-900 flex items-center justify-between gap-2">
+                          <span>
+                            Save more ({formatINR(discountSelection.betterAutoAlternative.discountAmount)}) with{' '}
+                            <strong>{discountSelection.betterAutoAlternative.title}</strong>.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAppliedCouponCode('');
+                              setCouponInput('');
+                              setCouponError('');
+                            }}
+                            className="shrink-0 font-bold underline"
+                          >
+                            Switch
+                          </button>
+                        </div>
                       )}
 
                       {activeCoupons.length > 0 && (
@@ -1447,7 +1985,15 @@ export function CheckoutDrawer({
                               <button
                                 key={coupon.id}
                                 type="button"
-                                onClick={() => handleApplyCouponCode(coupon.code)}
+                                onClick={() => {
+                                  if (coupon.isAutoApply) {
+                                    setAppliedCouponCode('');
+                                    setCouponInput('');
+                                    setCouponError('');
+                                  } else {
+                                    void handleApplyCouponCode(coupon.code);
+                                  }
+                                }}
                                 data-testid={`quick-coupon-${coupon.code}`}
                                 className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors tabular-nums ${
                                   isApplied
@@ -1455,9 +2001,11 @@ export function CheckoutDrawer({
                                     : 'border-stone-200/80 bg-white text-stone-700 hover:bg-stone-50'
                                 }`}
                               >
-                                <span className="font-mono font-bold">{coupon.code}</span>
+                                <span className="font-mono font-bold">
+                                  {coupon.isAutoApply ? 'AUTO' : coupon.code}
+                                </span>
                                 <span className="text-stone-400">·</span>
-                                <span>{formatCouponLabel(coupon)}</span>
+                                <span>{formatOfferBadge(coupon)}</span>
                               </button>
                             );
                           })}
@@ -1484,7 +2032,8 @@ export function CheckoutDrawer({
                     {bill.discountAmount && bill.discountAmount > 0 ? (
                       <div className="flex justify-between text-emerald-700 font-medium">
                         <span>
-                          Coupon Discount{matchedCoupon ? ` (${matchedCoupon.code})` : ''}
+                          {discountSelection.appliedDiscountLabel ||
+                            `Coupon Discount${matchedCoupon ? ` (${matchedCoupon.code})` : ''}`}
                         </span>
                         <span
                           data-testid="bill-discount"
@@ -1556,9 +2105,23 @@ export function CheckoutDrawer({
                         {formatINR(bill.gstAmount)}
                       </span>
                     </div>
+                    {bill.referralDiscount && bill.referralDiscount > 0 ? (
+                      <div className="flex justify-between text-emerald-700 font-medium">
+                        <span>
+                          Referral Discount
+                          {appliedReferral ? ` (${appliedReferral.code})` : ''}
+                        </span>
+                        <span
+                          data-testid="bill-referral-discount"
+                          className="tabular-nums"
+                        >
+                          -{formatINR(bill.referralDiscount)}
+                        </span>
+                      </div>
+                    ) : null}
                     {bill.loyaltyRedeemed && bill.loyaltyRedeemed > 0 ? (
                       <div className="flex justify-between text-emerald-700 font-medium">
-                        <span>Loyalty Wallet Redeemed</span>
+                        <span>Wallet Cashback Redeemed</span>
                         <span
                           data-testid="bill-loyalty-redeemed"
                           className="tabular-nums"
@@ -1576,11 +2139,14 @@ export function CheckoutDrawer({
                         {formatINR(bill.grandTotal)}
                       </span>
                     </div>
-                    {bill.loyaltyEarned && bill.loyaltyEarned > 0 ? (
-                      <div className="pt-1 text-[11px] font-medium text-emerald-700 flex items-center gap-1.5">
+                    {effectiveLoyaltyEnabled && bill.loyaltyEarned && bill.loyaltyEarned > 0 ? (
+                      <div
+                        data-testid="bill-cashback-preview"
+                        className="pt-1 text-[11px] font-medium text-emerald-700 flex items-center gap-1.5"
+                      >
                         <Gift className="w-3.5 h-3.5 shrink-0" />
                         <span className="tabular-nums">
-                          You&apos;ll earn {formatINR(bill.loyaltyEarned)} loyalty credit on this order
+                          You&apos;ll earn {formatINR(bill.loyaltyEarned)} cashback on this order
                         </span>
                       </div>
                     ) : null}

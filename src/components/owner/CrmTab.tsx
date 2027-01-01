@@ -11,24 +11,41 @@ import {
   ShoppingBag,
   IndianRupee,
   MessageSquareWarning,
+  Heart,
 } from 'lucide-react';
 import { formatINR, formatOrderDate, formatOrderTime } from '@/src/lib/billing';
 import { buildCustomersCsv } from '@/src/lib/csv';
+import { countFavoritesByPhoneForRestaurant } from '@/src/lib/customerQuickReorder';
 import {
   buildCustomerCrmList,
   buildWhatsAppOfferUrl,
   formatCouponLabel,
 } from '@/src/lib/growth';
-import type { Coupon, CustomerFeedback, Order, Restaurant } from '@/src/types';
+import type {
+  Coupon,
+  CustomerFavorite,
+  CustomerFeedback,
+  Order,
+  Restaurant,
+} from '@/src/types';
 
 interface CrmTabProps {
   restaurant: Restaurant;
   orders: Order[];
   coupons: Coupon[];
   feedback: CustomerFeedback[];
+  customerQuickReorderEnabled?: boolean;
+  customerFavorites?: CustomerFavorite[];
 }
 
-export function CrmTab({ restaurant, orders, coupons, feedback }: CrmTabProps) {
+export function CrmTab({
+  restaurant,
+  orders,
+  coupons,
+  feedback,
+  customerQuickReorderEnabled = true,
+  customerFavorites = [],
+}: CrmTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const activeCoupons = useMemo(
     () => coupons.filter((c) => c.isActive),
@@ -44,6 +61,14 @@ export function CrmTab({ restaurant, orders, coupons, feedback }: CrmTabProps) {
   const customers = useMemo(
     () => buildCustomerCrmList(orders, restaurant.id, loyaltyPct),
     [orders, restaurant.id, loyaltyPct]
+  );
+
+  const favoriteCountsByPhone = useMemo(
+    () =>
+      customerQuickReorderEnabled
+        ? countFavoritesByPhoneForRestaurant(customerFavorites, restaurant.id)
+        : {},
+    [customerFavorites, restaurant.id, customerQuickReorderEnabled]
   );
 
   const filteredCustomers = useMemo(() => {
@@ -241,7 +266,20 @@ export function CrmTab({ restaurant, orders, coupons, feedback }: CrmTabProps) {
                       className="hover:bg-zinc-50/70 transition-colors"
                     >
                       <td className="px-5 py-3.5">
-                        <div className="font-semibold text-zinc-900">{customer.name}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-zinc-900">{customer.name}</span>
+                          {customerQuickReorderEnabled &&
+                            (favoriteCountsByPhone[customer.phoneKey] ?? 0) > 0 && (
+                              <span
+                                data-testid={`crm-fav-count-${customer.phoneKey}`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200/80 text-rose-700 text-[10px] font-semibold tabular-nums"
+                                title="Saved favourite dishes"
+                              >
+                                <Heart className="w-2.5 h-2.5 fill-rose-500 text-rose-500" />
+                                {favoriteCountsByPhone[customer.phoneKey]} saved
+                              </span>
+                            )}
+                        </div>
                         <div className="font-mono text-[11px] text-zinc-500 tabular-nums mt-0.5">
                           {customer.phone}
                         </div>

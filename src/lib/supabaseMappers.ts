@@ -86,6 +86,11 @@ export interface RestaurantRow {
   payment_gateway_provider?: string | null;
   loyalty_percent?: number | string | null;
   loyalty_enabled?: boolean | null;
+  loyalty_max_redemption_percent?: number | string | null;
+  referral_enabled?: boolean | null;
+  referral_referrer_credit?: number | string | null;
+  referral_referee_credit?: number | string | null;
+  referral_min_order?: number | string | null;
   google_review_url?: string | null;
   opening_time?: string | null;
   closing_time?: string | null;
@@ -174,9 +179,14 @@ export interface OrderRow {
   gst_amount: number | string;
   grand_total: number | string;
   coupon_code?: string | null;
+  applied_coupon_id?: string | null;
+  auto_discount_applied?: boolean | null;
+  applied_discount_label?: string | null;
   discount_amount?: number | string | null;
   loyalty_redeemed?: number | string | null;
   loyalty_earned?: number | string | null;
+  referral_code_used?: string | null;
+  referral_discount?: number | string | null;
   customer_rating?: number | null;
   status: OrderStatus;
   payment_method: PaymentMethod;
@@ -201,9 +211,23 @@ export interface CouponRow {
   id: string;
   restaurant_id: string;
   code: string;
+  title?: string | null;
+  description?: string | null;
   discount_type: CouponDiscountType;
   value: number | string;
+  max_discount?: number | string | null;
   min_order_amount: number | string;
+  is_auto_apply?: boolean | null;
+  is_happy_hour?: boolean | null;
+  happy_hour_start?: string | null;
+  happy_hour_end?: string | null;
+  active_days?: number[] | null;
+  applicable_order_types?: string[] | null;
+  usage_limit?: number | null;
+  usage_count?: number | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  priority?: number | null;
   is_active: boolean;
   created_at: string;
 }
@@ -284,6 +308,26 @@ export function mapRestaurantFromRow(row: RestaurantRow): Restaurant {
         : 'demo_card',
     loyaltyPercent: Number(row.loyalty_percent ?? 5),
     loyaltyEnabled: row.loyalty_enabled !== false,
+    loyaltyMaxRedemptionPercent:
+      row.loyalty_max_redemption_percent !== undefined &&
+      row.loyalty_max_redemption_percent !== null
+        ? Number(row.loyalty_max_redemption_percent)
+        : 30,
+    referralEnabled: row.referral_enabled !== false,
+    referralReferrerCredit:
+      row.referral_referrer_credit !== undefined &&
+      row.referral_referrer_credit !== null
+        ? Number(row.referral_referrer_credit)
+        : 50,
+    referralRefereeCredit:
+      row.referral_referee_credit !== undefined &&
+      row.referral_referee_credit !== null
+        ? Number(row.referral_referee_credit)
+        : 50,
+    referralMinOrder:
+      row.referral_min_order !== undefined && row.referral_min_order !== null
+        ? Number(row.referral_min_order)
+        : 249,
     googleReviewUrl: row.google_review_url ?? '',
     openingTime: row.opening_time ?? '11:00',
     closingTime: row.closing_time ?? '23:00',
@@ -402,6 +446,17 @@ export function mapRestaurantPatchToRow(
   }
   if (patch.loyaltyPercent !== undefined) row.loyalty_percent = patch.loyaltyPercent;
   if (patch.loyaltyEnabled !== undefined) row.loyalty_enabled = patch.loyaltyEnabled;
+  if (patch.loyaltyMaxRedemptionPercent !== undefined) {
+    row.loyalty_max_redemption_percent = patch.loyaltyMaxRedemptionPercent;
+  }
+  if (patch.referralEnabled !== undefined) row.referral_enabled = patch.referralEnabled;
+  if (patch.referralReferrerCredit !== undefined) {
+    row.referral_referrer_credit = patch.referralReferrerCredit;
+  }
+  if (patch.referralRefereeCredit !== undefined) {
+    row.referral_referee_credit = patch.referralRefereeCredit;
+  }
+  if (patch.referralMinOrder !== undefined) row.referral_min_order = patch.referralMinOrder;
   if (patch.googleReviewUrl !== undefined) row.google_review_url = patch.googleReviewUrl;
   if (patch.openingTime !== undefined) row.opening_time = patch.openingTime;
   if (patch.closingTime !== undefined) row.closing_time = patch.closingTime;
@@ -598,6 +653,14 @@ export function mapOrderFromRow(row: OrderRow): Order {
     gstAmount: Number(row.gst_amount ?? 0),
     grandTotal: Number(row.grand_total ?? 0),
     couponCode: row.coupon_code ?? undefined,
+    appliedCouponId: row.applied_coupon_id ? String(row.applied_coupon_id) : undefined,
+    autoDiscountApplied:
+      typeof row.auto_discount_applied === 'boolean'
+        ? row.auto_discount_applied
+        : undefined,
+    appliedDiscountLabel: row.applied_discount_label
+      ? String(row.applied_discount_label)
+      : undefined,
     discountAmount:
       row.discount_amount !== undefined && row.discount_amount !== null
         ? Number(row.discount_amount)
@@ -609,6 +672,11 @@ export function mapOrderFromRow(row: OrderRow): Order {
     loyaltyEarned:
       row.loyalty_earned !== undefined && row.loyalty_earned !== null
         ? Number(row.loyalty_earned)
+        : undefined,
+    referralCodeUsed: row.referral_code_used ? String(row.referral_code_used) : undefined,
+    referralDiscount:
+      row.referral_discount !== undefined && row.referral_discount !== null
+        ? Number(row.referral_discount)
         : undefined,
     customerRating:
       row.customer_rating !== undefined && row.customer_rating !== null
@@ -660,9 +728,14 @@ export function mapOrderToInsertRow(order: Order): Record<string, unknown> {
     gst_amount: order.gstAmount,
     grand_total: order.grandTotal,
     coupon_code: order.couponCode ?? null,
+    applied_coupon_id: order.appliedCouponId ?? null,
+    auto_discount_applied: Boolean(order.autoDiscountApplied ?? false),
+    applied_discount_label: order.appliedDiscountLabel ?? '',
     discount_amount: order.discountAmount ?? 0,
     loyalty_redeemed: order.loyaltyRedeemed ?? 0,
     loyalty_earned: order.loyaltyEarned ?? 0,
+    referral_code_used: order.referralCodeUsed ?? '',
+    referral_discount: order.referralDiscount ?? 0,
     customer_rating: order.customerRating ?? null,
     status: order.status,
     payment_method: order.paymentMethod,
@@ -688,16 +761,109 @@ export function mapOrderToInsertRow(order: Order): Record<string, unknown> {
 }
 
 export function mapCouponFromRow(row: CouponRow): Coupon {
+  const activeDays = Array.isArray(row.active_days)
+    ? row.active_days
+        .map((d) => Number(d))
+        .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    : undefined;
+  const applicableOrderTypes = Array.isArray(row.applicable_order_types)
+    ? row.applicable_order_types.filter(
+        (t): t is OrderType => t === 'delivery' || t === 'pickup' || t === 'dine_in'
+      )
+    : undefined;
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
     code: row.code,
+    title: row.title ? String(row.title) : undefined,
+    description: row.description ? String(row.description) : undefined,
     discountType: row.discount_type === 'flat' ? 'flat' : 'percent',
     value: Number(row.value ?? 0),
+    maxDiscount:
+      row.max_discount !== undefined && row.max_discount !== null
+        ? Math.max(0, Number(row.max_discount))
+        : 0,
     minOrderAmount: Number(row.min_order_amount ?? 0),
+    isAutoApply: Boolean(row.is_auto_apply ?? false),
+    isHappyHour: Boolean(row.is_happy_hour ?? false),
+    happyHourStart: row.happy_hour_start ? String(row.happy_hour_start) : '',
+    happyHourEnd: row.happy_hour_end ? String(row.happy_hour_end) : '',
+    activeDays: activeDays && activeDays.length > 0 ? activeDays : [0, 1, 2, 3, 4, 5, 6],
+    applicableOrderTypes: applicableOrderTypes ?? [],
+    usageLimit:
+      row.usage_limit !== undefined && row.usage_limit !== null
+        ? Math.max(0, Math.floor(Number(row.usage_limit)))
+        : 0,
+    usageCount:
+      row.usage_count !== undefined && row.usage_count !== null
+        ? Math.max(0, Math.floor(Number(row.usage_count)))
+        : 0,
+    startsAt: row.starts_at ?? null,
+    expiresAt: row.expires_at ?? null,
+    priority:
+      row.priority !== undefined && row.priority !== null
+        ? Math.floor(Number(row.priority))
+        : 0,
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
   };
+}
+
+export function mapCouponToInsertRow(coupon: Coupon): Record<string, unknown> {
+  return {
+    id: coupon.id,
+    restaurant_id: coupon.restaurantId,
+    code: coupon.code,
+    title: coupon.title ?? '',
+    description: coupon.description ?? '',
+    discount_type: coupon.discountType,
+    value: coupon.value,
+    max_discount: coupon.maxDiscount ?? 0,
+    min_order_amount: coupon.minOrderAmount ?? 0,
+    is_auto_apply: Boolean(coupon.isAutoApply ?? false),
+    is_happy_hour: Boolean(coupon.isHappyHour ?? false),
+    happy_hour_start: coupon.happyHourStart ?? '',
+    happy_hour_end: coupon.happyHourEnd ?? '',
+    active_days:
+      Array.isArray(coupon.activeDays) && coupon.activeDays.length > 0
+        ? coupon.activeDays
+        : [0, 1, 2, 3, 4, 5, 6],
+    applicable_order_types: Array.isArray(coupon.applicableOrderTypes)
+      ? coupon.applicableOrderTypes
+      : [],
+    usage_limit: Math.max(0, Math.floor(Number(coupon.usageLimit ?? 0))),
+    usage_count: Math.max(0, Math.floor(Number(coupon.usageCount ?? 0))),
+    starts_at: coupon.startsAt ?? null,
+    expires_at: coupon.expiresAt ?? null,
+    priority: Math.floor(Number(coupon.priority ?? 0)),
+    is_active: Boolean(coupon.isActive),
+    created_at: coupon.createdAt,
+  };
+}
+
+export function mapCouponPatchToRow(patch: Partial<Coupon>): Record<string, unknown> {
+  const row: Record<string, unknown> = {};
+  if (patch.code !== undefined) row.code = patch.code;
+  if (patch.title !== undefined) row.title = patch.title;
+  if (patch.description !== undefined) row.description = patch.description;
+  if (patch.discountType !== undefined) row.discount_type = patch.discountType;
+  if (patch.value !== undefined) row.value = patch.value;
+  if (patch.maxDiscount !== undefined) row.max_discount = patch.maxDiscount;
+  if (patch.minOrderAmount !== undefined) row.min_order_amount = patch.minOrderAmount;
+  if (patch.isAutoApply !== undefined) row.is_auto_apply = patch.isAutoApply;
+  if (patch.isHappyHour !== undefined) row.is_happy_hour = patch.isHappyHour;
+  if (patch.happyHourStart !== undefined) row.happy_hour_start = patch.happyHourStart;
+  if (patch.happyHourEnd !== undefined) row.happy_hour_end = patch.happyHourEnd;
+  if (patch.activeDays !== undefined) row.active_days = patch.activeDays;
+  if (patch.applicableOrderTypes !== undefined) {
+    row.applicable_order_types = patch.applicableOrderTypes;
+  }
+  if (patch.usageLimit !== undefined) row.usage_limit = patch.usageLimit;
+  if (patch.startsAt !== undefined) row.starts_at = patch.startsAt;
+  if (patch.expiresAt !== undefined) row.expires_at = patch.expiresAt;
+  if (patch.priority !== undefined) row.priority = patch.priority;
+  if (patch.isActive !== undefined) row.is_active = patch.isActive;
+  return row;
 }
 
 export function mapCustomerFeedbackFromRow(row: CustomerFeedbackRow): CustomerFeedback {
@@ -820,3 +986,155 @@ export function mapOrderPaymentSplitToInsertRow(
     created_at: split.createdAt,
   };
 }
+
+export interface CustomerSavedAddressRow {
+  id: string;
+  restaurant_id: string;
+  customer_phone: string;
+  label: string;
+  address_line: string;
+  landmark?: string | null;
+  pincode?: string | null;
+  is_default?: boolean | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function mapCustomerSavedAddressFromRow(
+  row: CustomerSavedAddressRow
+): import('@/src/types').CustomerSavedAddress {
+  const label =
+    row.label === 'Home' || row.label === 'Work' || row.label === 'Other'
+      ? row.label
+      : 'Home';
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    customerPhone: row.customer_phone,
+    label,
+    addressLine: row.address_line ?? '',
+    landmark: row.landmark ?? '',
+    pincode: row.pincode ?? '',
+    isDefault: Boolean(row.is_default),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface CustomerFavoriteRow {
+  id: string;
+  restaurant_id: string;
+  customer_phone: string;
+  menu_item_id: string;
+  created_at: string;
+}
+
+export function mapCustomerFavoriteFromRow(
+  row: CustomerFavoriteRow
+): import('@/src/types').CustomerFavorite {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    customerPhone: row.customer_phone,
+    menuItemId: row.menu_item_id,
+    createdAt: row.created_at,
+  };
+}
+
+export interface LoyaltyTransactionRow {
+  id: string;
+  restaurant_id: string;
+  customer_phone: string;
+  order_id?: string | null;
+  tx_type: string;
+  amount: number | string;
+  balance_after: number | string;
+  note?: string | null;
+  created_at: string;
+}
+
+export function mapLoyaltyTransactionFromRow(
+  row: LoyaltyTransactionRow
+): import('@/src/types').LoyaltyTransaction {
+  const txType: import('@/src/types').LoyaltyTxType =
+    row.tx_type === 'cashback_earn' ||
+    row.tx_type === 'wallet_redeem' ||
+    row.tx_type === 'referral_referrer_bonus' ||
+    row.tx_type === 'referral_referee_credit' ||
+    row.tx_type === 'manual_adjustment'
+      ? row.tx_type
+      : 'cashback_earn';
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    customerPhone: row.customer_phone,
+    orderId: row.order_id ?? null,
+    txType,
+    amount: Number(row.amount ?? 0),
+    balanceAfter: Math.max(0, Number(row.balance_after ?? 0)),
+    note: row.note ?? '',
+    createdAt: row.created_at,
+  };
+}
+
+export function mapLoyaltyTransactionToInsertRow(
+  tx: import('@/src/types').LoyaltyTransaction
+): Record<string, unknown> {
+  return {
+    id: tx.id,
+    restaurant_id: tx.restaurantId,
+    customer_phone: tx.customerPhone,
+    order_id: tx.orderId ?? null,
+    tx_type: tx.txType,
+    amount: tx.amount,
+    balance_after: Math.max(0, tx.balanceAfter),
+    note: tx.note ?? '',
+    created_at: tx.createdAt,
+  };
+}
+
+export interface CustomerReferralRow {
+  id: string;
+  restaurant_id: string;
+  referral_code: string;
+  referrer_phone: string;
+  referee_phone: string;
+  order_id?: string | null;
+  referrer_credit: number | string;
+  referee_credit: number | string;
+  created_at: string;
+}
+
+export function mapCustomerReferralFromRow(
+  row: CustomerReferralRow
+): import('@/src/types').CustomerReferral {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    referralCode: row.referral_code,
+    referrerPhone: row.referrer_phone,
+    refereePhone: row.referee_phone,
+    orderId: row.order_id ?? null,
+    referrerCredit: Number(row.referrer_credit ?? 0),
+    refereeCredit: Number(row.referee_credit ?? 0),
+    createdAt: row.created_at,
+  };
+}
+
+export function mapCustomerReferralToInsertRow(
+  ref: import('@/src/types').CustomerReferral
+): Record<string, unknown> {
+  return {
+    id: ref.id,
+    restaurant_id: ref.restaurantId,
+    referral_code: ref.referralCode,
+    referrer_phone: ref.referrerPhone,
+    referee_phone: ref.refereePhone,
+    order_id: ref.orderId ?? null,
+    referrer_credit: ref.referrerCredit,
+    referee_credit: ref.refereeCredit,
+    created_at: ref.createdAt,
+  };
+}
+
+

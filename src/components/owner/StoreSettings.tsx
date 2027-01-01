@@ -15,6 +15,7 @@ import {
   ShoppingBag,
   CreditCard,
   SplitSquareHorizontal,
+  Wallet,
 } from 'lucide-react';
 import {
   ALLOWED_PREORDER_INTERVALS,
@@ -43,8 +44,15 @@ import {
   normalizeGatewayProvider,
   normalizeMaxBillSplits,
 } from '@/src/lib/paymentSplits';
+import {
+  computeLoyaltyKpis,
+  normalizeLoyaltySettings,
+} from '@/src/lib/loyaltyWallet';
+import { dataService } from '@/src/services/dataService';
 import { ImageUploadField, RestaurantMonogram } from '@/src/components/shared/FoodIndicators';
 import type {
+  CustomerReferral,
+  LoyaltyTransaction,
   PaymentGatewayProvider,
   PaymentModes,
   ReceiptPaperSize,
@@ -68,6 +76,10 @@ interface StoreSettingsProps {
   deliveryEnabled?: boolean;
   takeawayEnabled?: boolean;
   paymentsSplitEnabled?: boolean;
+  loyaltyWalletEnabled?: boolean;
+  loyaltyBlockedByCrm?: boolean;
+  loyaltyTransactions?: LoyaltyTransaction[];
+  customerReferrals?: CustomerReferral[];
   onUploadAsset?: (
     file: File,
     restaurantId: string,
@@ -82,6 +94,10 @@ export function StoreSettings({
   deliveryEnabled = true,
   takeawayEnabled = true,
   paymentsSplitEnabled = true,
+  loyaltyWalletEnabled = true,
+  loyaltyBlockedByCrm = false,
+  loyaltyTransactions = [],
+  customerReferrals = [],
   onUploadAsset,
   onUpdateRestaurant,
 }: StoreSettingsProps) {
@@ -136,11 +152,31 @@ export function StoreSettings({
     useState<PaymentGatewayProvider>(
       normalizeGatewayProvider(restaurant.paymentGatewayProvider, 'demo_card')
     );
+  const initialLoyalty = normalizeLoyaltySettings(restaurant);
   const [loyaltyEnabled, setLoyaltyEnabled] = useState<boolean>(
-    restaurant.loyaltyEnabled !== false
+    initialLoyalty.loyaltyEnabled
   );
   const [loyaltyPercent, setLoyaltyPercent] = useState<string>(
-    String(restaurant.loyaltyPercent ?? 5)
+    String(initialLoyalty.loyaltyPercent)
+  );
+  const [loyaltyMaxRedemptionPercent, setLoyaltyMaxRedemptionPercent] = useState<string>(
+    String(initialLoyalty.loyaltyMaxRedemptionPercent)
+  );
+  const [referralEnabled, setReferralEnabled] = useState<boolean>(
+    initialLoyalty.referralEnabled
+  );
+  const [referralReferrerCredit, setReferralReferrerCredit] = useState<string>(
+    String(initialLoyalty.referralReferrerCredit)
+  );
+  const [referralRefereeCredit, setReferralRefereeCredit] = useState<string>(
+    String(initialLoyalty.referralRefereeCredit)
+  );
+  const [referralMinOrder, setReferralMinOrder] = useState<string>(
+    String(initialLoyalty.referralMinOrder)
+  );
+  const loyaltyKpis = React.useMemo(
+    () => computeLoyaltyKpis(loyaltyTransactions, customerReferrals, restaurant.id),
+    [loyaltyTransactions, customerReferrals, restaurant.id]
   );
   const [googleReviewUrl, setGoogleReviewUrl] = useState<string>(
     restaurant.googleReviewUrl || ''
@@ -252,9 +288,31 @@ export function StoreSettings({
       return;
     }
     const loyaltyPct = Number(loyaltyPercent);
-    if (!Number.isFinite(loyaltyPct) || loyaltyPct < 0 || loyaltyPct > 50) {
-      setError('Loyalty earn rate must be between 0% and 50%.');
-      return;
+    const maxRedeemPct = Number(loyaltyMaxRedemptionPercent);
+    const refReferrerCredit = Number(referralReferrerCredit);
+    const refRefereeCredit = Number(referralRefereeCredit);
+    const refMinOrd = Number(referralMinOrder);
+    if (loyaltyWalletEnabled) {
+      if (!Number.isFinite(loyaltyPct) || loyaltyPct < 0 || loyaltyPct > 50) {
+        setError('Loyalty earn rate must be between 0% and 50%.');
+        return;
+      }
+      if (!Number.isFinite(maxRedeemPct) || maxRedeemPct < 5 || maxRedeemPct > 100) {
+        setError('Max redemption percent per order must be between 5% and 100%.');
+        return;
+      }
+      if (!Number.isFinite(refReferrerCredit) || refReferrerCredit < 0 || refReferrerCredit > 1000) {
+        setError('Referrer bonus credit must be between ₹0 and ₹1,000.');
+        return;
+      }
+      if (!Number.isFinite(refRefereeCredit) || refRefereeCredit < 0 || refRefereeCredit > 1000) {
+        setError('Referee welcome discount must be between ₹0 and ₹1,000.');
+        return;
+      }
+      if (!Number.isFinite(refMinOrd) || refMinOrd < 0 || refMinOrd > 100000) {
+        setError('Referral minimum order must be ₹0 or higher.');
+        return;
+      }
     }
 
     const cleanGstin = normalizeGstin(gstin);
@@ -322,8 +380,17 @@ export function StoreSettings({
             paymentGatewayProvider,
           }
         : {}),
-      loyaltyEnabled,
-      loyaltyPercent: loyaltyPct,
+      ...(loyaltyWalletEnabled
+        ? {
+            loyaltyEnabled,
+            loyaltyPercent: loyaltyPct,
+            loyaltyMaxRedemptionPercent: maxRedeemPct,
+            referralEnabled,
+            referralReferrerCredit: refReferrerCredit,
+            referralRefereeCredit: refRefereeCredit,
+            referralMinOrder: refMinOrd,
+          }
+        : {}),
       googleReviewUrl: trimmedReviewUrl,
       openingTime: openingTime.trim(),
       closingTime: closingTime.trim(),
@@ -333,6 +400,21 @@ export function StoreSettings({
       receiptPaperSize,
       receiptFooterNote: receiptFooterNote.trim() || DEFAULT_RECEIPT_FOOTER_NOTE,
     });
+    if (loyaltyWalletEnabled && typeof fetch === 'function') {
+      void dataService
+        .updateOwnerLoyaltySettings(restaurant.id, {
+          loyaltyEnabled,
+          loyaltyPercent: loyaltyPct,
+          loyaltyMaxRedemptionPercent: maxRedeemPct,
+          referralEnabled,
+          referralReferrerCredit: refReferrerCredit,
+          referralRefereeCredit: refRefereeCredit,
+          referralMinOrder: refMinOrd,
+        })
+        .catch(() => {
+          // Local restaurant state already updated; keep settings save resilient
+        });
+    }
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2400);
   };
@@ -1038,44 +1120,251 @@ export function StoreSettings({
             </p>
           </div>
 
-          {/* Loyalty Wallet */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-            <button
-              type="button"
-              onClick={() => setLoyaltyEnabled((v) => !v)}
-              aria-pressed={loyaltyEnabled}
-              data-testid="toggle-loyalty-enabled"
-              className={`h-10 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center justify-between transition-colors ${
-                loyaltyEnabled
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <span className="inline-flex items-center gap-2">
-                <Gift className="w-3.5 h-3.5" />
-                Loyalty Points Wallet
-              </span>
-              <span className="text-[11px] font-semibold">
-                {loyaltyEnabled ? 'Enabled' : 'Off'}
-              </span>
-            </button>
+          {/* Loyalty Wallet & Referral Credits */}
+          {loyaltyWalletEnabled ? (
+            <div className="space-y-4" data-testid="owner-loyalty-settings-section">
+              {/* Live Loyalty & Referral KPI Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Total Wallet Issued
+                  </p>
+                  <p
+                    data-testid="kpi-loyalty-issued"
+                    className="text-lg font-bold text-slate-900 tabular-nums mt-0.5"
+                  >
+                    {formatINR(loyaltyKpis.totalIssued)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Total Redeemed
+                  </p>
+                  <p
+                    data-testid="kpi-loyalty-redeemed"
+                    className="text-lg font-bold text-slate-900 tabular-nums mt-0.5"
+                  >
+                    {formatINR(loyaltyKpis.totalRedeemed)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Wallet Liability
+                  </p>
+                  <p
+                    data-testid="kpi-loyalty-liability"
+                    className="text-lg font-bold text-emerald-700 tabular-nums mt-0.5"
+                  >
+                    {formatINR(loyaltyKpis.totalLiability)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Referral Orders Driven
+                  </p>
+                  <p
+                    data-testid="kpi-referral-orders"
+                    className="text-lg font-bold text-slate-900 tabular-nums mt-0.5"
+                  >
+                    {loyaltyKpis.referralOrdersDriven}
+                  </p>
+                </div>
+              </div>
 
-            <div className="space-y-1">
-              <label htmlFor="set-loyalty-pct" className="block text-xs text-slate-600">
-                Loyalty Earn Rate (% of subtotal)
-              </label>
-              <input
-                id="set-loyalty-pct"
-                type="number"
-                min="0"
-                max="50"
-                step="0.5"
-                value={loyaltyPercent}
-                onChange={(e) => setLoyaltyPercent(e.target.value)}
-                className="w-full h-10 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <button
+                  type="button"
+                  onClick={() => setLoyaltyEnabled((v) => !v)}
+                  aria-pressed={loyaltyEnabled}
+                  data-testid="toggle-loyalty-enabled"
+                  className={`h-10 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center justify-between transition-colors ${
+                    loyaltyEnabled
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Wallet className="w-3.5 h-3.5" />
+                    Cashback Wallet
+                  </span>
+                  <span className="text-[11px] font-semibold">
+                    {loyaltyEnabled ? 'Enabled' : 'Off'}
+                  </span>
+                </button>
+
+                <div className="space-y-1">
+                  <label htmlFor="set-loyalty-pct" className="block text-xs text-slate-600">
+                    Loyalty Cashback %
+                  </label>
+                  <input
+                    id="set-loyalty-pct"
+                    type="number"
+                    min="0"
+                    max="50"
+                    step="0.5"
+                    value={loyaltyPercent}
+                    onChange={(e) => setLoyaltyPercent(e.target.value)}
+                    data-testid="input-loyalty-percent"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="set-loyalty-max-redeem" className="block text-xs text-slate-600">
+                    Max Redemption % per order
+                  </label>
+                  <input
+                    id="set-loyalty-max-redeem"
+                    type="number"
+                    min="5"
+                    max="100"
+                    step="1"
+                    value={loyaltyMaxRedemptionPercent}
+                    onChange={(e) => setLoyaltyMaxRedemptionPercent(e.target.value)}
+                    data-testid="input-loyalty-max-redemption"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                <button
+                  type="button"
+                  onClick={() => setReferralEnabled((v) => !v)}
+                  aria-pressed={referralEnabled}
+                  data-testid="toggle-referral-enabled"
+                  className={`h-10 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center justify-between transition-colors ${
+                    referralEnabled
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Gift className="w-3.5 h-3.5" />
+                    Referral Program
+                  </span>
+                  <span className="text-[11px] font-semibold">
+                    {referralEnabled ? 'Active' : 'Paused'}
+                  </span>
+                </button>
+
+                <div className="space-y-1">
+                  <label htmlFor="set-ref-referrer" className="block text-xs text-slate-600">
+                    Referrer Bonus (₹)
+                  </label>
+                  <input
+                    id="set-ref-referrer"
+                    type="number"
+                    min="0"
+                    max="1000"
+                    step="1"
+                    value={referralReferrerCredit}
+                    onChange={(e) => setReferralReferrerCredit(e.target.value)}
+                    data-testid="input-referral-referrer-credit"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="set-ref-referee" className="block text-xs text-slate-600">
+                    Referee Welcome Discount (₹)
+                  </label>
+                  <input
+                    id="set-ref-referee"
+                    type="number"
+                    min="0"
+                    max="1000"
+                    step="1"
+                    value={referralRefereeCredit}
+                    onChange={(e) => setReferralRefereeCredit(e.target.value)}
+                    data-testid="input-referral-referee-credit"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="set-ref-min" className="block text-xs text-slate-600">
+                    Min Order for Referral (₹)
+                  </label>
+                  <input
+                    id="set-ref-min"
+                    type="number"
+                    min="0"
+                    max="100000"
+                    step="1"
+                    value={referralMinOrder}
+                    onChange={(e) => setReferralMinOrder(e.target.value)}
+                    data-testid="input-referral-min-order"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  />
+                </div>
+              </div>
+
+              {(loyaltyTransactions.length > 0 || customerReferrals.length > 0) && (
+                <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+                  <div className="px-3.5 py-2 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      Recent Wallet &amp; Referral Ledger
+                    </span>
+                    <span className="text-[10px] text-slate-500 tabular-nums">
+                      {loyaltyTransactions.length} entries · {customerReferrals.length} referrals
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                    {loyaltyTransactions.slice(0, 6).map((tx) => (
+                      <div
+                        key={tx.id}
+                        className="px-3.5 py-2 flex items-center justify-between gap-3 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono text-slate-700 font-medium">
+                            +91 {tx.customerPhone}
+                          </span>
+                          <span className="text-slate-400 mx-1.5">·</span>
+                          <span className="text-slate-600 truncate">
+                            {tx.note || tx.txType.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <span
+                          className={`font-semibold tabular-nums shrink-0 ${
+                            tx.amount < 0
+                              ? 'text-rose-700'
+                              : tx.amount > 0
+                                ? 'text-emerald-700'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {tx.amount > 0 ? `+${formatINR(tx.amount)}` : tx.amount < 0 ? `−${formatINR(Math.abs(tx.amount))}` : 'Applied'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+          ) : (
+            <div
+              data-testid="owner-loyalty-soft-disabled-banner"
+              className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 flex items-start gap-3"
+            >
+              <ShieldOff className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
+              <div className="space-y-1 text-xs text-amber-950">
+                <p className="font-semibold">
+                  {loyaltyBlockedByCrm
+                    ? 'Loyalty Wallet paused — parent CRM (crm_customer_db) is disabled'
+                    : 'Loyalty Wallet & Referral Credits module is turned off'}
+                </p>
+                <p className="text-[11px] text-amber-900/80 leading-relaxed">
+                  All saved customer wallet balances ({loyaltyTransactions.length} ledger rows),
+                  referral codes, and referral history ({customerReferrals.length} records) are
+                  safely preserved. Re-enable{' '}
+                  {loyaltyBlockedByCrm ? 'CRM Customer Database and Loyalty Wallet' : 'Loyalty Wallet'}{' '}
+                  in the Super Admin panel at any time to restore cashback earning, redemptions,
+                  and referrals. Normal guest ordering and coupons continue working normally.
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Google Review URL */}
           <div className="space-y-1.5">

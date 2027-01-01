@@ -520,11 +520,27 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
             </span>
           </div>
           {(order.discountAmount ?? 0) > 0 && (
-            <div className="flex justify-between text-emerald-700 font-medium">
+            <div
+              data-testid="ebill-coupon-discount"
+              className="flex justify-between text-emerald-700 font-medium"
+            >
               <span>
-                Coupon Discount{order.couponCode ? ` (${order.couponCode})` : ''}
+                {order.appliedDiscountLabel ||
+                  `Coupon Discount${order.couponCode ? ` (${order.couponCode})` : ''}`}
               </span>
               <span>− {formatINR(order.discountAmount ?? 0)}</span>
+            </div>
+          )}
+          {(order.referralDiscount ?? 0) > 0 && (
+            <div
+              data-testid="ebill-referral-discount"
+              className="flex justify-between text-emerald-700 font-medium"
+            >
+              <span>
+                Referral Discount
+                {order.referralCodeUsed ? ` (${order.referralCodeUsed})` : ''}
+              </span>
+              <span>− {formatINR(order.referralDiscount ?? 0)}</span>
             </div>
           )}
           <div className="flex justify-between">
@@ -548,8 +564,11 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
             </div>
           </div>
           {(order.loyaltyRedeemed ?? 0) > 0 && (
-            <div className="flex justify-between text-emerald-700 font-medium">
-              <span>Loyalty Points Redeemed</span>
+            <div
+              data-testid="ebill-loyalty-redeemed"
+              className="flex justify-between text-emerald-700 font-medium"
+            >
+              <span>Wallet Cashback Redeemed</span>
               <span>− {formatINR(order.loyaltyRedeemed ?? 0)}</span>
             </div>
           )}
@@ -573,15 +592,18 @@ export function PublicEBillView({ orderId }: PublicEBillViewProps) {
             )}
           </div>
 
-          {restaurant.loyaltyEnabled !== false && (order.loyaltyEarned ?? 0) > 0 && (
-            <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 flex items-center gap-2 text-xs text-amber-900">
+          {(order.loyaltyEarned ?? 0) > 0 && (
+            <div
+              data-testid="ebill-loyalty-earned"
+              className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 flex items-center gap-2 text-xs text-amber-900"
+            >
               <Gift className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
                 You earned{' '}
                 <strong className="tabular-nums">
                   {formatINR(order.loyaltyEarned ?? 0)}
                 </strong>{' '}
-                loyalty points on this bill!
+                cashback credit on this bill!
               </span>
             </div>
           )}
