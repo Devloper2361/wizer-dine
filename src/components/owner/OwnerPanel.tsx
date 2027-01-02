@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   UtensilsCrossed,
@@ -19,9 +19,15 @@ import {
   Ban,
   Clock,
   Mail,
+  ChefHat,
+  ShieldCheck,
+  KeyRound,
+  Lock,
+  Boxes,
 } from 'lucide-react';
 import { hexToRgba } from '@/src/lib/billing';
 import type { OrderTrackingPatch } from '@/src/lib/orderTracking';
+import type { KdsActionPayload } from '@/src/lib/kdsEngine';
 import { RestaurantMonogram } from '@/src/components/shared/FoodIndicators';
 import ImpersonationBanner from '@/src/components/shared/ImpersonationBanner';
 import { MenuManager } from '@/src/components/owner/MenuManager';
@@ -31,10 +37,19 @@ import { QrPostersTab } from '@/src/components/owner/QrPostersTab';
 import { AnalyticsTab } from '@/src/components/owner/AnalyticsTab';
 import { CouponsTab } from '@/src/components/owner/CouponsTab';
 import { CrmTab } from '@/src/components/owner/CrmTab';
+import { KdsTab } from '@/src/components/owner/KdsTab';
+import { StaffTab } from '@/src/components/owner/StaffTab';
+import { InventoryTab } from '@/src/components/owner/InventoryTab';
+import { StaffPinPadModal } from '@/src/components/owner/StaffPinPadModal';
 import {
   CounterPosTab,
   type CreateDirectOrderPayload,
 } from '@/src/components/owner/CounterPosTab';
+import {
+  getFirstAllowedOwnerTab,
+  OWNER_TAB_REQUIRED_PERMISSION,
+  STAFF_ROLE_META,
+} from '@/src/lib/staffRbacShared';
 import { getStoreAvailability } from '@/src/lib/growth';
 import type {
   BulkMenuImportItem,
@@ -51,8 +66,11 @@ import type {
   OrderStatus,
   OwnerTab,
   PaymentStatus,
+  PublicStaffMember,
   Restaurant,
   RestaurantTable,
+  StaffActivityLog,
+  StaffShiftInfo,
 } from '@/src/types';
 
 interface OwnerPanelProps {
@@ -135,6 +153,23 @@ interface OwnerPanelProps {
   customerReferrals?: CustomerReferral[];
   couponsAutoDiscountsEnabled?: boolean;
   feedbackShieldEnabled?: boolean;
+  crmCustomerDbEnabled?: boolean;
+  kdsEnabled?: boolean;
+  kdsBlockedByPos?: boolean;
+  staffRbacEnabled?: boolean;
+  inventoryEnabled?: boolean;
+  analyticsEnabled?: boolean;
+  analyticsExportEnabled?: boolean;
+  authToken?: string | null;
+  onKdsAction?: (
+    orderId: string,
+    payload: KdsActionPayload
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
+  onSaveKdsSettings?: (next: {
+    stations: string[];
+    warnMinutes: number;
+    overdueMinutes: number;
+  }) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onPayOrderSplit?: (
     order: Order,
     splitId: string,
@@ -166,6 +201,16 @@ export function OwnerPanel({
   customerReferrals = [],
   couponsAutoDiscountsEnabled = true,
   feedbackShieldEnabled = true,
+  crmCustomerDbEnabled = true,
+  kdsEnabled = true,
+  kdsBlockedByPos = false,
+  staffRbacEnabled = true,
+  inventoryEnabled = true,
+  analyticsEnabled = true,
+  analyticsExportEnabled = true,
+  authToken = null,
+  onKdsAction,
+  onSaveKdsSettings,
   onPayOrderSplit,
   soundEnabled = true,
   onToggleSound,
@@ -197,6 +242,253 @@ export function OwnerPanel({
 }: OwnerPanelProps) {
   const [activeTab, setActiveTab] = useState<OwnerTab>(initialTab);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [staffMembers, setStaffMembers] = useState<PublicStaffMember[]>([]);
+  const [staffLogs, setStaffLogs] = useState<StaffActivityLog[]>([]);
+  const [staffLoading, setStaffLoading] = useState(false);
+  const [staffError, setStaffError] = useState<string | null>(null);
+  const [activeShift, setActiveShift] = useState<StaffShiftInfo | null>(null);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+
+  const loadStaffData = useCallback(async () => {
+    if (!staffRbacEnabled) return;
+    setStaffLoading(true);
+    setStaffError(null);
+    try {
+      const headers: Record<string, string> = {};
+      if (authToken) headers.Authorization = `Bearer ${authToken}`;
+      const [staffRes, logsRes] = await Promise.all([
+        fetch(`/api/owner/tenants/${encodeURIComponent(restaurant.id)}/staff`, {
+          headers,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
+        fetch(
+          `/api/owner/tenants/${encodeURIComponent(restaurant.id)}/staff/activity?limit=50`,
+          {
+            headers,
+            credentials: 'same-origin',
+            cache: 'no-store',
+          }
+        ),
+      ]);
+      if (staffRes.ok) {
+        const sData = await staffRes.json().catch(() => ({}));
+        if (Array.isArray(sData.staff)) {
+          setStaffMembers(sData.staff as PublicStaffMember[]);
+        }
+      } else if (staffRes.status !== 403) {
+        const errData = await staffRes.json().catch(() => ({}));
+        setStaffError(errData.error || 'Could not load team directory.');
+      }
+      if (logsRes.ok) {
+        const lData = await logsRes.json().catch(() => ({}));
+        if (Array.isArray(lData.logs)) {
+          setStaffLogs(lData.logs as StaffActivityLog[]);
+        }
+      }
+    } catch {
+      setStaffError('Network error loading staff directory.');
+    } finally {
+      setStaffLoading(false);
+    }
+  }, [authToken, restaurant.id, staffRbacEnabled]);
+
+  useEffect(() => {
+    if (!staffRbacEnabled) return;
+    let cancelled = false;
+    async function init() {
+      const headers: Record<string, string> = {};
+      if (authToken) headers.Authorization = `Bearer ${authToken}`;
+      try {
+        const [staffRes, logsRes] = await Promise.all([
+          fetch(`/api/owner/tenants/${encodeURIComponent(restaurant.id)}/staff`, {
+            headers,
+            credentials: 'same-origin',
+            cache: 'no-store',
+          }),
+          fetch(
+            `/api/owner/tenants/${encodeURIComponent(restaurant.id)}/staff/activity?limit=50`,
+            {
+              headers,
+              credentials: 'same-origin',
+              cache: 'no-store',
+            }
+          ),
+        ]);
+        if (cancelled) return;
+        if (staffRes.ok) {
+          const sData = await staffRes.json().catch(() => ({}));
+          if (!cancelled && Array.isArray(sData.staff)) {
+            setStaffMembers(sData.staff as PublicStaffMember[]);
+          }
+        }
+        if (logsRes.ok) {
+          const lData = await logsRes.json().catch(() => ({}));
+          if (!cancelled && Array.isArray(lData.logs)) {
+            setStaffLogs(lData.logs as StaffActivityLog[]);
+          }
+        }
+      } catch {
+        // Keep Owner Panel responsive offline
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, restaurant.id, staffRbacEnabled]);
+
+  const [invSummary, setInvSummary] = useState<import('@/src/types').InventorySummary>({
+    totalSkus: 0,
+    totalStockValue: 0,
+    lowStockCount: 0,
+    outOfStockCount: 0,
+    recentWastageCost: 0,
+  });
+  const [invItems, setInvItems] = useState<import('@/src/types').InventoryItemWithMeta[]>([]);
+  const [invDishes, setInvDishes] = useState<import('@/src/types').RecipeDishSummary[]>([]);
+  const [invLedger, setInvLedger] = useState<import('@/src/types').InventoryLedgerEntry[]>([]);
+  const [invLoading, setInvLoading] = useState(false);
+  const [invError, setInvError] = useState<string | null>(null);
+
+  const loadInventoryData = useCallback(async () => {
+    if (!inventoryEnabled) return;
+    setInvLoading(true);
+    setInvError(null);
+    const headers: Record<string, string> = authToken
+      ? { Authorization: `Bearer ${authToken}` }
+      : {};
+    try {
+      const [stockRes, recRes, ledRes] = await Promise.all([
+        fetch(`/api/owner/tenants/${encodeURIComponent(restaurant.id)}/inventory`, {
+          credentials: 'same-origin',
+          headers,
+        }),
+        fetch(`/api/owner/tenants/${encodeURIComponent(restaurant.id)}/inventory/recipes`, {
+          credentials: 'same-origin',
+          headers,
+        }),
+        fetch(`/api/owner/tenants/${encodeURIComponent(restaurant.id)}/inventory/ledger?limit=80`, {
+          credentials: 'same-origin',
+          headers,
+        }),
+      ]);
+      if (stockRes.ok) {
+        const sj = (await stockRes.json()) as {
+          summary?: import('@/src/types').InventorySummary;
+          items?: import('@/src/types').InventoryItemWithMeta[];
+        };
+        if (sj.summary) setInvSummary(sj.summary);
+        if (Array.isArray(sj.items)) setInvItems(sj.items);
+      } else if (stockRes.status === 403) {
+        setInvError('Inventory view is restricted for your current shift role.');
+      }
+      if (recRes.ok) {
+        const rj = (await recRes.json()) as {
+          dishes?: import('@/src/types').RecipeDishSummary[];
+        };
+        if (Array.isArray(rj.dishes)) setInvDishes(rj.dishes);
+      }
+      if (ledRes.ok) {
+        const lj = (await ledRes.json()) as {
+          entries?: import('@/src/types').InventoryLedgerEntry[];
+        };
+        if (Array.isArray(lj.entries)) setInvLedger(lj.entries);
+      }
+    } catch {
+      setInvError('Could not load inventory data.');
+    } finally {
+      setInvLoading(false);
+    }
+  }, [authToken, inventoryEnabled, restaurant.id]);
+
+  useEffect(() => {
+    if (!inventoryEnabled) return;
+    let active = true;
+    const run = async () => {
+      const headers: Record<string, string> = authToken
+        ? { Authorization: `Bearer ${authToken}` }
+        : {};
+      try {
+        const [stockRes, recRes, ledRes] = await Promise.all([
+          fetch(`/api/owner/tenants/${encodeURIComponent(restaurant.id)}/inventory`, {
+            credentials: 'same-origin',
+            headers,
+          }),
+          fetch(`/api/owner/tenants/${encodeURIComponent(restaurant.id)}/inventory/recipes`, {
+            credentials: 'same-origin',
+            headers,
+          }),
+          fetch(`/api/owner/tenants/${encodeURIComponent(restaurant.id)}/inventory/ledger?limit=80`, {
+            credentials: 'same-origin',
+            headers,
+          }),
+        ]);
+        if (!active) return;
+        if (stockRes.ok) {
+          const sj = (await stockRes.json()) as {
+            summary?: import('@/src/types').InventorySummary;
+            items?: import('@/src/types').InventoryItemWithMeta[];
+          };
+          if (sj.summary) setInvSummary(sj.summary);
+          if (Array.isArray(sj.items)) setInvItems(sj.items);
+        }
+        if (recRes.ok) {
+          const rj = (await recRes.json()) as {
+            dishes?: import('@/src/types').RecipeDishSummary[];
+          };
+          if (Array.isArray(rj.dishes)) setInvDishes(rj.dishes);
+        }
+        if (ledRes.ok) {
+          const lj = (await ledRes.json()) as {
+            entries?: import('@/src/types').InventoryLedgerEntry[];
+          };
+          if (Array.isArray(lj.entries)) setInvLedger(lj.entries);
+        }
+      } catch {
+        // Keep previous state cleanly on transient failure
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [authToken, inventoryEnabled, restaurant.id]);
+
+  const foodCostByMenuItemId = React.useMemo(() => {
+    const out: Record<
+      string,
+      { foodCostPercent: number; plateCost: number; band: 'ideal' | 'watch' | 'high' }
+    > = {};
+    for (const d of invDishes) {
+      if (d.lines.length === 0) continue;
+      out[d.menuItemId] = {
+        foodCostPercent: d.foodCostPercent,
+        plateCost: d.plateCost,
+        band: d.band,
+      };
+    }
+    return out;
+  }, [invDishes]);
+
+  const lowStockAlertCount = invSummary.lowStockCount + invSummary.outOfStockCount;
+
+  const isTabAllowed = (tabId: OwnerTab): boolean => {
+    if (!staffRbacEnabled || !activeShift) return true;
+    const reqPerm = OWNER_TAB_REQUIRED_PERMISSION[tabId];
+    return activeShift.permissions.includes(reqPerm);
+  };
+
+  const handleShiftChanged = (nextShift: StaffShiftInfo | null) => {
+    setActiveShift(nextShift);
+    if (nextShift) {
+      const reqPerm = OWNER_TAB_REQUIRED_PERMISSION[activeTab];
+      if (!nextShift.permissions.includes(reqPerm)) {
+        setActiveTab(getFirstAllowedOwnerTab(nextShift.role));
+      }
+    }
+    void loadStaffData();
+  };
 
   const pendingOrdersCount = orders.filter((o) => o.status === 'pending').length;
   const availability = getStoreAvailability(restaurant);
@@ -229,6 +521,19 @@ export function OwnerPanel({
       count: pendingOrdersCount > 0 ? pendingOrdersCount : orders.length,
     },
     {
+      id: 'kds',
+      label: 'Kitchen Display',
+      subtitle: 'Station routing, live SLA timers & batch counters',
+      icon: ChefHat,
+      count: orders.filter(
+        (o) =>
+          !o.kdsBumpedAt &&
+          o.status !== 'delivered' &&
+          o.status !== 'cancelled' &&
+          o.status !== 'out_for_delivery'
+      ).length,
+    },
+    {
       id: 'menu',
       label: 'Menu Manager',
       subtitle: 'Dishes, categories, variants & bulk CSV import',
@@ -236,9 +541,16 @@ export function OwnerPanel({
       count: menuItems.length,
     },
     {
+      id: 'inventory',
+      label: 'Inventory & Costing',
+      subtitle: 'Raw stock, recipe BOMs, food cost % & auto-deductions',
+      icon: Boxes,
+      count: inventoryEnabled && lowStockAlertCount > 0 ? lowStockAlertCount : undefined,
+    },
+    {
       id: 'analytics',
-      label: 'Analytics',
-      subtitle: 'Revenue trend, payment split & top selling dishes',
+      label: 'Analytics & P&L',
+      subtitle: 'Operating profit, BOM food cost, expenses & menu matrix',
       icon: BarChart3,
     },
     {
@@ -265,6 +577,13 @@ export function OwnerPanel({
       label: 'Store Settings',
       subtitle: 'Branding, fees, GST, UPI QR, hours & review links',
       icon: Settings,
+    },
+    {
+      id: 'staff',
+      label: 'Staff & Roles',
+      subtitle: 'Team access, custom permissions & shared-tablet PINs',
+      icon: ShieldCheck,
+      count: staffRbacEnabled ? staffMembers.filter((m) => m.isActive).length : undefined,
     },
   ];
 
@@ -369,6 +688,7 @@ export function OwnerPanel({
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           const isUrgentOrders = tab.id === 'orders' && pendingOrdersCount > 0;
+          const allowed = isTabAllowed(tab.id);
           return (
             <button
               key={tab.id}
@@ -379,29 +699,35 @@ export function OwnerPanel({
               className={`w-full px-3 py-2.5 rounded-xl text-left text-sm font-medium flex items-center justify-between gap-2 transition-all duration-150 whitespace-nowrap ${
                 isActive
                   ? 'bg-white/10 text-white font-semibold shadow-xs'
-                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05]'
+                  : allowed
+                    ? 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05]'
+                    : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.03]'
               }`}
             >
               <span className="inline-flex items-center gap-2.5 min-w-0">
                 <Icon
                   className={`w-4 h-4 shrink-0 ${
-                    isActive ? 'text-white' : 'text-zinc-400'
+                    isActive ? 'text-white' : allowed ? 'text-zinc-400' : 'text-zinc-500'
                   }`}
                 />
                 <span className="truncate">{tab.label}</span>
               </span>
-              {tab.count !== undefined && (
-                <span
-                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums shrink-0 ${
-                    isUrgentOrders
-                      ? 'bg-amber-500 text-zinc-950'
-                      : isActive
-                        ? 'bg-white/15 text-white'
-                        : 'bg-white/[0.07] text-zinc-400'
-                  }`}
-                >
-                  {tab.count}
-                </span>
+              {!allowed ? (
+                <Lock className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-label="Restricted for current role" />
+              ) : (
+                tab.count !== undefined && (
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums shrink-0 ${
+                      isUrgentOrders
+                        ? 'bg-amber-500 text-zinc-950'
+                        : isActive
+                          ? 'bg-white/15 text-white'
+                          : 'bg-white/[0.07] text-zinc-400'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )
               )}
             </button>
           );
@@ -513,7 +839,28 @@ export function OwnerPanel({
             <p className="text-xs text-zinc-500 mt-0.5">{activeTabMeta.subtitle}</p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 text-xs text-zinc-500">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs text-zinc-500">
+            {staffRbacEnabled && (
+              <>
+                {activeShift && (
+                  <span
+                    className="px-2.5 py-1 rounded-lg bg-zinc-900 text-white font-semibold text-[11px] inline-flex items-center gap-1.5"
+                    data-testid="active-staff-shift-pill"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    {activeShift.displayName} · {STAFF_ROLE_META[activeShift.role].label}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPinModalOpen(true)}
+                  className="h-8 px-3 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 font-semibold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  {activeShift ? 'Switch / Lock' : 'Switch Staff'}
+                </button>
+              </>
+            )}
             <code className="px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200/70 font-mono text-[11px] text-zinc-700">
               {restaurant.id}
             </code>
@@ -620,6 +967,44 @@ export function OwnerPanel({
           ) : (
           /* Tab Panel Content */
           <div role="tabpanel">
+            {!isTabAllowed(activeTab) && activeShift ? (
+              <section
+                data-testid="staff-restricted-card"
+                className="rounded-3xl border border-zinc-200 bg-white p-8 sm:p-10 text-center max-w-xl mx-auto shadow-sm space-y-4"
+              >
+                <div className="mx-auto w-12 h-12 rounded-2xl bg-zinc-100 text-zinc-700 flex items-center justify-center">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-lg font-bold text-zinc-900">
+                    Restricted for {STAFF_ROLE_META[activeShift.role].label} Shift
+                  </h2>
+                  <p className="text-sm text-zinc-600 leading-relaxed">
+                    <strong>{activeShift.displayName}</strong> does not have permission to
+                    open <strong>{activeTabMeta.label}</strong>. Ask an Owner or Manager to
+                    switch shifts or adjust role permissions.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(getFirstAllowedOwnerTab(activeShift.role))}
+                    className="h-10 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Go to Allowed Workspace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPinModalOpen(true)}
+                    className="h-10 px-4 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    Switch Staff PIN
+                  </button>
+                </div>
+              </section>
+            ) : (
+            <>
             {activeTab === 'pos' && onCreateDirectOrder && (
               <CounterPosTab
                 key={restaurant.id}
@@ -644,6 +1029,9 @@ export function OwnerPanel({
                 menuItems={menuItems}
                 cloudMode={cloudMode}
                 menuDynamicEnabled={menuDynamicEnabled}
+                kdsEnabled={kdsEnabled}
+                inventoryEnabled={inventoryEnabled}
+                foodCostByMenuItemId={foodCostByMenuItemId}
                 onUploadAsset={onUploadAsset}
                 onCreateCategory={onCreateCategory}
                 onUpdateCategory={onUpdateCategory}
@@ -652,6 +1040,23 @@ export function OwnerPanel({
                 onUpdateMenuItem={onUpdateMenuItem}
                 onDeleteMenuItem={onDeleteMenuItem}
                 onBulkImportMenu={onBulkImportMenu}
+              />
+            )}
+
+            {activeTab === 'inventory' && (
+              <InventoryTab
+                key={restaurant.id}
+                restaurant={restaurant}
+                inventoryEnabled={inventoryEnabled}
+                activeShift={activeShift}
+                summary={invSummary}
+                items={invItems}
+                dishes={invDishes}
+                ledger={invLedger}
+                loading={invLoading}
+                error={invError}
+                authToken={authToken}
+                onRefresh={loadInventoryData}
               />
             )}
 
@@ -689,6 +1094,34 @@ export function OwnerPanel({
               />
             )}
 
+            {activeTab === 'kds' && (
+              <KdsTab
+                key={restaurant.id}
+                restaurant={restaurant}
+                menuItems={menuItems}
+                orders={orders}
+                kdsEnabled={kdsEnabled}
+                kdsBlockedByPos={kdsBlockedByPos}
+                soundEnabled={soundEnabled}
+                onToggleSound={onToggleSound}
+                onKdsAction={
+                  onKdsAction ??
+                  (() => ({ ok: false, error: 'KDS action handler unavailable.' }))
+                }
+                onSaveKdsSettings={
+                  onSaveKdsSettings ??
+                  ((next) => {
+                    onUpdateRestaurant({
+                      kdsStations: next.stations,
+                      kdsWarnMinutes: next.warnMinutes,
+                      kdsOverdueMinutes: next.overdueMinutes,
+                    });
+                    return { ok: true };
+                  })
+                }
+              />
+            )}
+
             {activeTab === 'coupons' && (
               <CouponsTab
                 key={restaurant.id}
@@ -711,6 +1144,9 @@ export function OwnerPanel({
                 customerQuickReorderEnabled={customerQuickReorderEnabled}
                 customerFavorites={customerFavorites}
                 feedbackShieldEnabled={feedbackShieldEnabled}
+                crmCustomerDbEnabled={crmCustomerDbEnabled}
+                loyaltyWalletEnabled={loyaltyWalletEnabled}
+                couponsAutoDiscountsEnabled={couponsAutoDiscountsEnabled}
                 onUpdateRestaurant={onUpdateRestaurant}
               />
             )}
@@ -734,12 +1170,49 @@ export function OwnerPanel({
                 key={restaurant.id}
                 restaurant={restaurant}
                 orders={orders}
+                analyticsEnabled={analyticsEnabled}
+                analyticsExportEnabled={analyticsExportEnabled}
+                activeShift={activeShift}
+                authToken={authToken}
               />
+            )}
+
+            {activeTab === 'staff' && (
+              <StaffTab
+                key={restaurant.id}
+                restaurant={restaurant}
+                staff={staffMembers}
+                activityLogs={staffLogs}
+                staffRbacEnabled={staffRbacEnabled}
+                activeShift={activeShift}
+                loading={staffLoading}
+                error={staffError}
+                authToken={authToken}
+                onRefresh={loadStaffData}
+                onOpenPinSwitcher={() => setPinModalOpen(true)}
+              />
+            )}
+            </>
             )}
           </div>
           )}
         </div>
       </main>
+
+      {staffRbacEnabled && pinModalOpen && (
+        <StaffPinPadModal
+          open={pinModalOpen}
+          onClose={() => setPinModalOpen(false)}
+          restaurantId={restaurant.id}
+          restaurantName={restaurant.name}
+          accentColor={accent}
+          staff={staffMembers}
+          activeShift={activeShift}
+          cloudMode={cloudMode}
+          authToken={authToken}
+          onShiftChanged={handleShiftChanged}
+        />
+      )}
     </div>
   );
 }

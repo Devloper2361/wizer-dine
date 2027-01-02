@@ -56,6 +56,10 @@ import {
 } from '@/src/lib/supabaseMappers';
 import { readServerSupabaseConfig } from '@/src/lib/supabase';
 import {
+  applyCloudOrderInventoryDeductions,
+  applyLocalOrderInventoryDeductions,
+} from '@/src/lib/inventoryEngine';
+import {
   checkBillingAllowsPublicWrites,
   getLocalBillingState,
 } from '@/src/lib/impersonation';
@@ -80,6 +84,11 @@ import {
   selectBestDiscount,
 } from '@/src/lib/couponsEngine';
 import { createSeedData } from '@/src/data/seed';
+import {
+  isValidIndianPhone,
+  normalizeIndianPhone,
+  setLocalWhatsappOptIn,
+} from '@/src/lib/crmEngine';
 
 // Sliding-window rate limiter: max 5 public orders per IP/session per 10 minutes
 const ORDER_RATE_LIMIT_MAX = 5;
@@ -207,6 +216,8 @@ export async function POST(req: NextRequest) {
   const loyaltyWalletEnabled = loyaltyWalletGate.allowed;
   const couponsGate = await assertTenantFeatureEnabled(restaurantId, 'coupons_auto_discounts');
   const couponsAutoDiscountsEnabled = couponsGate.allowed;
+  const crmGate = await assertTenantFeatureEnabled(restaurantId, 'crm_customer_db');
+  const crmEnabled = crmGate.allowed;
 
   const requestedCouponCodeRaw =
     typeof body.couponCode === 'string' ? normalizeCouponCode(body.couponCode) : '';
@@ -1009,10 +1020,45 @@ export async function POST(req: NextRequest) {
     // Demo Mode: server still enforced feature flags, billing kill-switch, rate limit,
     // input sanitization, server-side coupon/auto-discount math, loyalty/referral anti-abuse,
     // and structural anti-tampering.
+    if (
+      crmEnabled &&
+      typeof body.whatsappOptIn === 'boolean' &&
+      isValidIndianPhone(sanitizedRequest.customerPhone)
+    ) {
+      setLocalWhatsappOptIn({
+        restaurantId,
+        customerPhone: sanitizedRequest.customerPhone,
+        whatsappOptIn: body.whatsappOptIn,
+        displayName: sanitizedRequest.customerName,
+      });
+    }
+
+    let localInventoryDeduction: {
+      skipped: boolean;
+      deductedCount: number;
+      auto86MenuItemIds: string[];
+    } | null = null;
+    try {
+      localInventoryDeduction = await applyLocalOrderInventoryDeductions({
+        restaurantId,
+        orderId: localOrderIdForLedger,
+        orderItems: sanitizedRequest.items.map((item) => ({
+          menuItemId: item.menuItemId,
+          qty: item.qty,
+        })),
+        actorName: sanitizedRequest.customerName || 'Guest Order',
+      });
+    } catch {
+      // Non-blocking: never fail checkout because of optional inventory deductions
+    }
+
     return NextResponse.json(
       {
         mode: 'local',
         orderId: localOrderIdForLedger,
+        ...(localInventoryDeduction && !localInventoryDeduction.skipped
+          ? { inventoryDeduction: localInventoryDeduction }
+          : {}),
         sanitized: {
           ...sanitizedRequest,
           couponCode: localCouponMeta.couponCode,
@@ -1383,6 +1429,51 @@ export async function POST(req: NextRequest) {
         .from('order_payment_splits')
         .insert(builtSplits.map(mapOrderPaymentSplitToInsertRow));
       order.paymentSplits = builtSplits;
+    }
+    if (
+      crmEnabled &&
+      typeof body.whatsappOptIn === 'boolean' &&
+      isValidIndianPhone(order.customerPhone)
+    ) {
+      const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+      const crmClient = serviceRoleKey
+        ? createClient(supabaseConfig.url, serviceRoleKey, {
+            auth: { persistSession: false, autoRefreshToken: false },
+          })
+        : supabase;
+      const now = new Date().toISOString();
+      const normalizedPhone = normalizeIndianPhone(order.customerPhone);
+      try {
+        await crmClient.from('customer_crm_profiles').upsert(
+          {
+            restaurant_id: order.restaurantId,
+            customer_phone: normalizedPhone,
+            display_name: order.customerName,
+            whatsapp_opt_in: body.whatsappOptIn,
+            ...(body.whatsappOptIn
+              ? { whatsapp_opt_in_at: now, whatsapp_opt_out_at: null }
+              : { whatsapp_opt_out_at: now }),
+            updated_at: now,
+          },
+          { onConflict: 'restaurant_id,customer_phone' }
+        );
+      } catch {
+        // Non-blocking: never fail checkout because of optional CRM opt-in upsert
+      }
+    }
+    try {
+      await applyCloudOrderInventoryDeductions({
+        supabase,
+        restaurantId: order.restaurantId,
+        orderId: order.id,
+        orderItems: order.items.map((item) => ({
+          menuItemId: item.menuItemId,
+          qty: item.qty,
+        })),
+        actorName: order.customerName || 'Guest Order',
+      });
+    } catch {
+      // Non-blocking: never fail checkout because of optional inventory deductions
     }
     return NextResponse.json(
       { mode: 'supabase', order },

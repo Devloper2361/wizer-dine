@@ -260,6 +260,7 @@ describe('Module #15: loyalty_wallet engine, APIs, anti-abuse, dependency gating
   });
 
   it('clamps oversized redemption requests strictly to min(balance, maxRedemptionPercent% of subtotal) and records exact ledger entries', async () => {
+    updateLocalTenantFeatures(REST_A, 'growth', { coupons_auto_discounts: false });
     const item = getSampleItem(REST_A);
     const beforeBal = getLocalWalletBalance(REST_A, REGULAR_PHONE);
     assert.equal(beforeBal, 145.5);

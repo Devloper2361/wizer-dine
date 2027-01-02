@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   PauseCircle,
   Leaf,
+  ChefHat,
 } from 'lucide-react';
 import { formatINR } from '@/src/lib/billing';
 import {
@@ -26,6 +27,11 @@ import {
   SPICE_LEVEL_LABELS,
   computeComboSavings,
 } from '@/src/lib/dynamicMenu';
+import {
+  DEFAULT_ESTIMATED_PREP_MINUTES,
+  getRestaurantKdsStations,
+  normalizeEstimatedPrepMinutes,
+} from '@/src/lib/kdsEngine';
 import { getSupabaseClient } from '@/src/lib/supabase';
 import {
   FoodTypeBadge,
@@ -52,6 +58,12 @@ interface MenuManagerProps {
   menuItems: MenuItem[];
   cloudMode?: boolean;
   menuDynamicEnabled?: boolean;
+  kdsEnabled?: boolean;
+  inventoryEnabled?: boolean;
+  foodCostByMenuItemId?: Record<
+    string,
+    { foodCostPercent: number; plateCost: number; band: 'ideal' | 'watch' | 'high' }
+  >;
   onUploadAsset?: (
     file: File,
     restaurantId: string,
@@ -75,6 +87,9 @@ export function MenuManager({
   menuItems,
   cloudMode = false,
   menuDynamicEnabled = true,
+  kdsEnabled = true,
+  inventoryEnabled = false,
+  foodCostByMenuItemId = {},
   onUploadAsset,
   onCreateCategory,
   onUpdateCategory,
@@ -111,6 +126,10 @@ export function MenuManager({
   const [itemIsCombo, setItemIsCombo] = useState(false);
   const [itemComboItems, setItemComboItems] = useState<ComboItem[]>([]);
   const [itemCompareAtPrice, setItemCompareAtPrice] = useState('');
+  const [itemPrepStation, setItemPrepStation] = useState('');
+  const [itemEstimatedPrepMinutes, setItemEstimatedPrepMinutes] = useState(
+    String(DEFAULT_ESTIMATED_PREP_MINUTES)
+  );
   const [stockFeedback, setStockFeedback] = useState<string>('');
   const [itemError, setItemError] = useState('');
 
@@ -125,6 +144,11 @@ export function MenuManager({
   const sortedCategories = useMemo(
     () => [...categories].sort((a, b) => a.sortOrder - b.sortOrder),
     [categories]
+  );
+
+  const kdsStations = useMemo(
+    () => getRestaurantKdsStations(restaurant),
+    [restaurant]
   );
 
   const categoryMap = useMemo(() => {
@@ -214,6 +238,8 @@ export function MenuManager({
     setItemIsCombo(false);
     setItemComboItems([]);
     setItemCompareAtPrice('');
+    setItemPrepStation(kdsStations[0] || 'Hot Kitchen');
+    setItemEstimatedPrepMinutes(String(DEFAULT_ESTIMATED_PREP_MINUTES));
     setItemError('');
     setItemModalOpen(true);
   };
@@ -236,6 +262,10 @@ export function MenuManager({
     setItemComboItems((item.comboItems ?? []).map((ci) => ({ ...ci })));
     setItemCompareAtPrice(
       item.compareAtPrice && item.compareAtPrice > 0 ? String(item.compareAtPrice) : ''
+    );
+    setItemPrepStation(item.prepStation || kdsStations[0] || 'Hot Kitchen');
+    setItemEstimatedPrepMinutes(
+      String(normalizeEstimatedPrepMinutes(item.estimatedPrepMinutes))
     );
     setItemError('');
     setItemModalOpen(true);
@@ -287,7 +317,6 @@ export function MenuManager({
     }
 
     if (!menuDynamicEnabled && editingItem) {
-      // Soft-disable: preserve all saved dynamic menu attributes untouched when editing basic fields
       onUpdateMenuItem(editingItem.id, {
         name: trimmedName,
         description: itemDesc.trim(),
@@ -295,6 +324,12 @@ export function MenuManager({
         categoryId: itemCategoryId,
         imageUrl: itemImageUrl.trim(),
         isVeg: itemIsVeg,
+        ...(kdsEnabled
+          ? {
+              prepStation: itemPrepStation || kdsStations[0] || 'Hot Kitchen',
+              estimatedPrepMinutes: normalizeEstimatedPrepMinutes(itemEstimatedPrepMinutes),
+            }
+          : {}),
       });
       setItemModalOpen(false);
       return;
@@ -335,6 +370,12 @@ export function MenuManager({
       isCombo: menuDynamicEnabled ? itemIsCombo : false,
       comboItems: menuDynamicEnabled && itemIsCombo ? cleanComboItems : [],
       compareAtPrice: menuDynamicEnabled && itemIsCombo ? safeCompareAt : 0,
+      ...(kdsEnabled
+        ? {
+            prepStation: itemPrepStation || kdsStations[0] || 'Hot Kitchen',
+            estimatedPrepMinutes: normalizeEstimatedPrepMinutes(itemEstimatedPrepMinutes),
+          }
+        : {}),
     };
 
     if (editingItem) {
@@ -691,6 +732,23 @@ export function MenuManager({
                           </span>
                         </>
                       )}
+                      {inventoryEnabled && foodCostByMenuItemId[item.id] && (
+                        <>
+                          <span aria-hidden="true" className="text-zinc-300">·</span>
+                          <span
+                            title={`Estimated plate cost: ${formatINR(foodCostByMenuItemId[item.id].plateCost)}`}
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold tabular-nums ${
+                              foodCostByMenuItemId[item.id].band === 'ideal'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : foodCostByMenuItemId[item.id].band === 'watch'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            FC {foodCostByMenuItemId[item.id].foodCostPercent.toFixed(0)}%
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -923,6 +981,55 @@ export function MenuManager({
                     : undefined
                 }
               />
+
+              {kdsEnabled && (
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <ChefHat className="w-3.5 h-3.5 text-slate-600" />
+                    <span className="text-xs font-semibold text-slate-900">
+                      Kitchen Display Routing (KDS)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-slate-600">
+                        Prep Station
+                      </span>
+                      <select
+                        value={itemPrepStation}
+                        onChange={(e) => setItemPrepStation(e.target.value)}
+                        data-testid="modal-kds-station-select"
+                        className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                      >
+                        {(kdsStations.includes(itemPrepStation) || !itemPrepStation
+                          ? kdsStations
+                          : [itemPrepStation, ...kdsStations]
+                        ).map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-slate-600">
+                        Est. Prep Time (mins)
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        step={1}
+                        value={itemEstimatedPrepMinutes}
+                        onChange={(e) => setItemEstimatedPrepMinutes(e.target.value)}
+                        data-testid="modal-kds-prep-minutes"
+                        className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
 
               {menuDynamicEnabled ? (
                 <>

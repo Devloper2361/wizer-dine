@@ -430,7 +430,7 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
     description: 'Live bump-screen workflow for multi-station kitchen prep queues.',
     parentKey: 'pos_cloud_billing',
     dependsOn: ['pos_cloud_billing'],
-    defaultPlans: PRO_UP,
+    defaultPlans: GROWTH_UP,
   },
   {
     key: 'pos_kds_screen',
@@ -548,7 +548,7 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
     description: 'Map dish ingredients to auto-deduct pantry stock as orders complete.',
     parentKey: 'inventory_basic',
     dependsOn: ['inventory_basic'],
-    defaultPlans: PRO_UP,
+    defaultPlans: GROWTH_UP,
   },
   {
     key: 'inventory_po',

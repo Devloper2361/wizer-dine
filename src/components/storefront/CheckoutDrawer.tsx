@@ -125,6 +125,7 @@ interface CheckoutDrawerProps {
   customerQuickReorderEnabled?: boolean;
   loyaltyWalletEnabled?: boolean;
   couponsAutoDiscountsEnabled?: boolean;
+  crmCustomerDbEnabled?: boolean;
   prefillCouponCode?: string;
   linkedPhone?: string;
   savedAddresses?: CustomerSavedAddress[];
@@ -157,6 +158,7 @@ interface CheckoutDrawerProps {
     loyaltyRedeemed?: number;
     isScheduled?: boolean;
     scheduledFor?: string;
+    whatsappOptIn?: boolean;
   }) => Order | Promise<Order>;
   onSubmitOrderRating?: (params: {
     orderId: string;
@@ -206,6 +208,7 @@ export function CheckoutDrawer({
   customerQuickReorderEnabled = true,
   loyaltyWalletEnabled = true,
   couponsAutoDiscountsEnabled = true,
+  crmCustomerDbEnabled = true,
   prefillCouponCode = '',
   linkedPhone = '',
   savedAddresses = [],
@@ -357,6 +360,8 @@ export function CheckoutDrawer({
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState(() => linkedPhone);
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
+  const [whatsappOptInTouched, setWhatsappOptInTouched] = useState(false);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryLandmark, setDeliveryLandmark] = useState('');
   const [deliveryPincode, setDeliveryPincode] = useState('');
@@ -886,6 +891,7 @@ export function CheckoutDrawer({
           effectiveLoyaltyEnabled && redeemLoyalty && maxRedeemableNow > 0
             ? bill.loyaltyRedeemed
             : 0,
+        ...(crmCustomerDbEnabled && whatsappOptInTouched ? { whatsappOptIn } : {}),
       });
       setConfirmedOrder(created);
       if (
@@ -922,6 +928,8 @@ export function CheckoutDrawer({
       setSavedAddressNotice('');
       setDineInPin('');
       setRedeemLoyalty(false);
+      setWhatsappOptIn(false);
+      setWhatsappOptInTouched(false);
       setPickupTimingChoice(canPreorderWhenClosed ? 'scheduled' : 'asap');
       setSelectedSlotDayKey('');
       setSelectedSlotIso('');
@@ -1407,6 +1415,26 @@ export function CheckoutDrawer({
                         />
                       </div>
                     </div>
+
+                    {crmCustomerDbEnabled && customerPhone.replace(/\D/g, '').length >= 10 && (
+                      <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-emerald-200/70 bg-emerald-50/50 text-[11px] text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="checkout-whatsapp-optin"
+                          checked={whatsappOptIn}
+                          onChange={(e) => {
+                            setWhatsappOptIn(e.target.checked);
+                            setWhatsappOptInTouched(true);
+                          }}
+                          className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span className="leading-snug">
+                          Receive order offers &amp; loyalty updates from{' '}
+                          <strong>{restaurant.name}</strong> on WhatsApp (optional, opt out
+                          anytime).
+                        </span>
+                      </label>
+                    )}
 
                     {orderType === 'delivery' && (
                       <div className="space-y-3 pt-1">

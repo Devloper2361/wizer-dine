@@ -155,6 +155,7 @@ interface CustomerStorefrontProps {
     loyaltyRedeemed?: number;
     isScheduled?: boolean;
     scheduledFor?: string;
+    whatsappOptIn?: boolean;
   }) => Order | Promise<Order>;
   onSubmitOrderRating?: (params: {
     orderId: string;
@@ -177,6 +178,7 @@ interface CustomerStorefrontProps {
   loyaltyWalletEnabled?: boolean;
   couponsAutoDiscountsEnabled?: boolean;
   feedbackShieldEnabled?: boolean;
+  crmCustomerDbEnabled?: boolean;
 }
 
 const TABLE_TAB_STORAGE_KEY = 'thalidesk_table_tab_v1';
@@ -237,6 +239,7 @@ export function CustomerStorefront({
   loyaltyWalletEnabled = true,
   couponsAutoDiscountsEnabled = true,
   feedbackShieldEnabled = true,
+  crmCustomerDbEnabled = true,
   initialTableToken,
   hasLegacyTableParam = false,
   hasTopSwitcher = true,
@@ -2411,6 +2414,7 @@ export function CustomerStorefront({
         customerQuickReorderEnabled={customerQuickReorderEnabled}
         loyaltyWalletEnabled={loyaltyWalletEnabled}
         couponsAutoDiscountsEnabled={couponsAutoDiscountsEnabled}
+        crmCustomerDbEnabled={crmCustomerDbEnabled}
         prefillCouponCode={pendingPromoCode}
         linkedPhone={linkedPhone}
         savedAddresses={savedAddresses}

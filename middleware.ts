@@ -123,10 +123,14 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
     return NextResponse.next();
   }
 
-  // Prefer the direct Host header; never trust arbitrary unvalidated values.
+  // Prefer the direct Host header; when falling back to x-forwarded-host
+  // behind reverse proxies, take only the first hop entry.
+  const forwardedHost = (req.headers.get('x-forwarded-host') || '')
+    .split(',')[0]
+    .trim();
   const rawHost =
     req.headers.get('host') ||
-    req.headers.get('x-forwarded-host') ||
+    forwardedHost ||
     req.nextUrl.host ||
     '';
 

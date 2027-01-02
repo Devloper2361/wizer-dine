@@ -3026,4 +3026,270 @@ UPDATE public.customer_feedback SET tags = ARRAY['Friendly Staff', 'Fast Deliver
 UPDATE public.customer_feedback SET tags = ARRAY['Missing Item'], routing_action = 'private_manager', resolution_status = 'resolved', manager_note = 'Sent apology on WhatsApp and issued ₹75 complimentary credit.', google_click_tracked = false WHERE id = 'fb_nb_3';
 UPDATE public.customer_feedback SET tags = ARRAY['Easy Ordering', 'Delicious Food'], routing_action = 'google_review', resolution_status = 'resolved', google_click_tracked = true WHERE id = 'fb_nb_4';
 
+-- Module #18: Owned Customer CRM profiles & Win-Back campaign logs
+INSERT INTO public.customer_crm_profiles (
+  id, restaurant_id, customer_phone, display_name, tags, notes,
+  whatsapp_opt_in, whatsapp_opt_in_at, whatsapp_opt_out_at,
+  preferred_order_type, last_campaign_sent_at, created_at, updated_at
+) VALUES
+  ('crm_sr_1', 'rest_spice_route', '9876500001', 'Ananya Sharma', ARRAY['VIP Diner', 'Spice Lover'], 'Prefers extra mint chutney with starters.', true, now() - interval '14 days', null, 'delivery', now() - interval '5 days', now() - interval '25 days', now() - interval '2 days'),
+  ('crm_sr_2', 'rest_spice_route', '9876501102', 'Vikram Menon', ARRAY['Weekend Regular'], 'Usually orders dinner around 8 PM.', true, now() - interval '20 days', null, 'pickup', null, now() - interval '22 days', now() - interval '18 days'),
+  ('crm_sr_3', 'rest_spice_route', '9876501103', 'Priya Nair', ARRAY['First Order'], 'Discovered via Instagram reel.', true, now() - interval '3 days', null, 'delivery', null, now() - interval '3 days', now() - interval '3 days'),
+  ('crm_sr_4', 'rest_spice_route', '9876501104', 'Karthik Iyer', ARRAY['Veg Only'], 'Likes mild spice level.', true, now() - interval '45 days', null, 'delivery', now() - interval '7 days', now() - interval '45 days', now() - interval '7 days'),
+  ('crm_sr_5', 'rest_spice_route', '9876501105', 'Meera Krishnan', ARRAY['Win-Back Candidate'], 'Asked for corporate lunch invoice once.', true, now() - interval '80 days', null, 'delivery', now() - interval '14 days', now() - interval '80 days', now() - interval '14 days'),
+  ('crm_sr_6', 'rest_spice_route', '9876501106', 'Rohan Verma', ARRAY['Opted Out'], 'Do not send promotional WhatsApp messages.', false, null, now() - interval '10 days', 'pickup', null, now() - interval '35 days', now() - interval '10 days'),
+  ('crm_bc_1', 'rest_brew_crumb', '9876500001', 'Ananya Sharma', ARRAY['Coffee Club', 'VIP'], 'Oat milk cappuccino regular.', true, now() - interval '12 days', null, 'pickup', now() - interval '6 days', now() - interval '24 days', now() - interval '2 days'),
+  ('crm_bc_2', 'rest_brew_crumb', '9876502102', 'Siddharth Rao', ARRAY['Morning Regular'], 'Orders croissant combo before 10 AM.', true, now() - interval '20 days', null, 'pickup', null, now() - interval '21 days', now() - interval '18 days'),
+  ('crm_bc_3', 'rest_brew_crumb', '9876502103', 'Kavya Deshmukh', ARRAY['New Guest'], 'Tried Biscoff cheesecake on first visit.', true, now() - interval '4 days', null, 'dine_in', null, now() - interval '4 days', now() - interval '4 days'),
+  ('crm_bc_4', 'rest_brew_crumb', '9876502104', 'Arjun Kulkarni', ARRAY['Cold Coffee Fan'], 'Last ordered over a month ago.', true, now() - interval '42 days', null, 'delivery', now() - interval '8 days', now() - interval '42 days', now() - interval '8 days'),
+  ('crm_bc_5', 'rest_brew_crumb', '9876502105', 'Neha Joshi', ARRAY['Dormant'], 'Previously ordered weekend brunch boxes.', false, null, now() - interval '20 days', 'delivery', null, now() - interval '82 days', now() - interval '20 days'),
+  ('crm_nb_1', 'rest_nizams_biryani', '9876500001', 'Ananya Sharma', ARRAY['Biryani Royal', 'VIP'], 'Always requests extra mirchi ka salan.', true, now() - interval '15 days', null, 'delivery', now() - interval '4 days', now() - interval '26 days', now() - interval '2 days'),
+  ('crm_nb_2', 'rest_nizams_biryani', '9876503102', 'Farhan Siddiqui', ARRAY['Family Pack'], 'Orders weekend handis for 4.', true, now() - interval '21 days', null, 'delivery', null, now() - interval '21 days', now() - interval '19 days'),
+  ('crm_nb_3', 'rest_nizams_biryani', '9876503103', 'Sana Mirza', ARRAY['New Diner'], 'First order via QR table menu.', true, now() - interval '5 days', null, 'dine_in', null, now() - interval '5 days', now() - interval '5 days'),
+  ('crm_nb_4', 'rest_nizams_biryani', '9876503104', 'Rajesh Reddy', ARRAY['Spicy Fan'], 'Likes double masala dum biryani.', true, now() - interval '46 days', null, 'pickup', now() - interval '9 days', now() - interval '46 days', now() - interval '9 days'),
+  ('crm_nb_5', 'rest_nizams_biryani', '9876503105', 'Deepika Naidu', ARRAY['Win-Back Candidate'], 'No orders in 80+ days.', true, now() - interval '85 days', null, 'delivery', null, now() - interval '85 days', now() - interval '85 days')
+ON CONFLICT (restaurant_id, customer_phone) DO NOTHING;
+
+INSERT INTO public.crm_winback_campaigns (
+  id, restaurant_id, name, target_segment, channel, coupon_code,
+  message_template, recipient_count, excluded_opt_out_count, created_by, created_at
+) VALUES
+  ('camp_sr_1', 'rest_spice_route', 'We Miss You Comeback', 'at_risk', 'whatsapp', 'SPICE15', 'Hi {name}, it has been a while since your last Spice Route meal! Use code {coupon} for a treat on your next direct order.', 1, 1, 'owner', now() - interval '7 days'),
+  ('camp_bc_1', 'rest_brew_crumb', 'Fresh Roast Return Offer', 'at_risk', 'whatsapp', null, 'Hi {name}, fresh single-origin espresso is pouring at Brew & Crumb Café. Drop by for a warm cappuccino!', 1, 1, 'owner', now() - interval '8 days'),
+  ('camp_nb_1', 'rest_nizams_biryani', 'Weekend Dum Biryani Recall', 'at_risk', 'whatsapp', null, 'Hi {name}, craving authentic Hyderabadi dum biryani at Nizam''s Royal Biryani? Order direct for hot delivery.', 1, 0, 'owner', now() - interval '9 days')
+ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
+-- Module: Kitchen Display System (KDS) Seed Metadata
+-- ============================================================================
+
+UPDATE public.restaurants
+SET kds_stations = ARRAY['Hot Kitchen', 'Tandoor & Grill', 'Beverages & Bar', 'Packing']::text[],
+    kds_warn_minutes = 10,
+    kds_overdue_minutes = 20
+WHERE id = 'rest_spice_route';
+
+UPDATE public.restaurants
+SET kds_stations = ARRAY['Espresso Bar', 'Bakery & Desserts', 'Cold Kitchen', 'Packing']::text[],
+    kds_warn_minutes = 8,
+    kds_overdue_minutes = 16
+WHERE id = 'rest_brew_crumb';
+
+UPDATE public.restaurants
+SET kds_stations = ARRAY['Dum Handi', 'Grill & Starters', 'Beverages & Sweets', 'Packing']::text[],
+    kds_warn_minutes = 10,
+    kds_overdue_minutes = 20
+WHERE id = 'rest_nizams_biryani';
+
+UPDATE public.orders
+SET created_at = now() - interval '4 minutes',
+    kds_priority = 'normal'
+WHERE id = 'ORD-1101';
+
+UPDATE public.orders
+SET created_at = now() - interval '13 minutes',
+    kitchen_started_at = coalesce(kitchen_started_at, now() - interval '11 minutes'),
+    kds_priority = 'normal'
+WHERE id = 'ORD-1102';
+
+UPDATE public.orders
+SET created_at = now() - interval '3 minutes',
+    kds_priority = 'normal'
+WHERE id = 'ORD-2101';
+
+UPDATE public.orders
+SET created_at = now() - interval '12 minutes',
+    kitchen_started_at = coalesce(kitchen_started_at, now() - interval '10 minutes'),
+    kds_priority = 'normal'
+WHERE id = 'ORD-2102';
+
+UPDATE public.orders
+SET created_at = now() - interval '5 minutes',
+    kds_priority = 'normal'
+WHERE id = 'ORD-3101';
+
+UPDATE public.orders
+SET created_at = now() - interval '14 minutes',
+    kitchen_started_at = coalesce(kitchen_started_at, now() - interval '12 minutes'),
+    kds_priority = 'normal'
+WHERE id = 'ORD-3102';
+
+-- ============================================================================
+-- Module: Staff RBAC, Multi-Role Access & Shared-Tablet PIN Switching
+-- Demo PINs stored exclusively as salted scrypt hashes (never plaintext)
+-- ============================================================================
+
+INSERT INTO public.restaurant_staff (
+  id, user_id, restaurant_id, display_name, phone, email, role, pin_hash, is_active, permission_overrides, last_login_at
+) VALUES
+  ('11111111-1111-4111-8111-111111110001', NULL, 'rest_spice_route', 'Vikram Rao', '9845011101', 'vikram@spiceroute.in', 'owner', 'scrypt:a1b2c3d4e5f60718293a4b5c6d7e8f90:72c9581c4f1aef996e1560d58ffdab116cfb58f0dc9b07814f9bc9da872864b08602f67a30dbbc52aa29ca910a75b0f1595cf32263f88b08a43afcb317cb4afc', true, '{}'::jsonb, now() - interval '20 minutes'),
+  ('11111111-1111-4111-8111-111111110002', NULL, 'rest_spice_route', 'Meera Deshmukh', '9845011102', 'meera@spiceroute.in', 'manager', 'scrypt:b2c3d4e5f60718293a4b5c6d7e8f90a1:f28e9b99e28cbdc65df30a163e785bf439a461508aea138f3edcd20f560ee9e86599edf3fa7acbc595cd6a8bbda9251685406a85cbde62771760588625f6a840', true, '{}'::jsonb, now() - interval '45 minutes'),
+  ('11111111-1111-4111-8111-111111110003', NULL, 'rest_spice_route', 'Rohan Shetty', '9845011103', 'rohan@spiceroute.in', 'cashier', 'scrypt:c3d4e5f60718293a4b5c6d7e8f90a1b2:919d76acc03faee143ba0c1a387776a44a6fdfd77c2af331e4d7a2b6a217637bd916bf85745eefc99bb6875768be818390e271eda5af2a3489071d08388c77e3', true, '{}'::jsonb, now() - interval '15 minutes'),
+  ('11111111-1111-4111-8111-111111110004', NULL, 'rest_spice_route', 'Chef Ravi Kumar', '9845011104', 'ravi@spiceroute.in', 'chef', 'scrypt:d4e5f60718293a4b5c6d7e8f90a1b2c3:46d7a2461516805d87a0d9f7c50e8d53cf66c1b6b64a8fd9f5709b5f9009bfdc4f70bea899660d15633570dc74f554da2a702ca4b2f1f2e05a8993d4c53ea9ed', true, '{}'::jsonb, now() - interval '10 minutes'),
+  ('11111111-1111-4111-8111-111111110005', NULL, 'rest_spice_route', 'Deepak Nair', '9845011105', 'deepak@spiceroute.in', 'waiter', 'scrypt:e5f60718293a4b5c6d7e8f90a1b2c3d4:f35f7b009d990ee5f5655ca36585c4d6288b70efd12fb54de6c4429e1406d5a845fac47e77b08adaa9d064e4c0c4ce42f7e8159981880230a425441a80588dc8', true, '{}'::jsonb, now() - interval '35 minutes'),
+  ('22222222-2222-4222-8222-222222220001', NULL, 'rest_brew_crumb', 'Ananya Kapoor', '9820012201', 'ananya@brewandcrumb.in', 'owner', 'scrypt:a1b2c3d4e5f60718293a4b5c6d7e8f90:72c9581c4f1aef996e1560d58ffdab116cfb58f0dc9b07814f9bc9da872864b08602f67a30dbbc52aa29ca910a75b0f1595cf32263f88b08a43afcb317cb4afc', true, '{}'::jsonb, now() - interval '30 minutes'),
+  ('22222222-2222-4222-8222-222222220002', NULL, 'rest_brew_crumb', 'Kabir Malhotra', '9820012202', 'kabir@brewandcrumb.in', 'manager', 'scrypt:b2c3d4e5f60718293a4b5c6d7e8f90a1:f28e9b99e28cbdc65df30a163e785bf439a461508aea138f3edcd20f560ee9e86599edf3fa7acbc595cd6a8bbda9251685406a85cbde62771760588625f6a840', true, '{}'::jsonb, now() - interval '1 hour'),
+  ('22222222-2222-4222-8222-222222220003', NULL, 'rest_brew_crumb', 'Neha Joshi', '9820012203', 'neha@brewandcrumb.in', 'cashier', 'scrypt:c3d4e5f60718293a4b5c6d7e8f90a1b2:919d76acc03faee143ba0c1a387776a44a6fdfd77c2af331e4d7a2b6a217637bd916bf85745eefc99bb6875768be818390e271eda5af2a3489071d08388c77e3', true, '{}'::jsonb, now() - interval '25 minutes'),
+  ('22222222-2222-4222-8222-222222220004', NULL, 'rest_brew_crumb', 'Arjun Verma', '9820012204', 'arjun@brewandcrumb.in', 'chef', 'scrypt:d4e5f60718293a4b5c6d7e8f90a1b2c3:46d7a2461516805d87a0d9f7c50e8d53cf66c1b6b64a8fd9f5709b5f9009bfdc4f70bea899660d15633570dc74f554da2a702ca4b2f1f2e05a8993d4c53ea9ed', true, '{}'::jsonb, now() - interval '18 minutes'),
+  ('33333333-3333-4333-8333-333333330001', NULL, 'rest_nizams_biryani', 'Farhan Siddiqui', '9849013301', 'farhan@nizamsbiryani.in', 'owner', 'scrypt:a1b2c3d4e5f60718293a4b5c6d7e8f90:72c9581c4f1aef996e1560d58ffdab116cfb58f0dc9b07814f9bc9da872864b08602f67a30dbbc52aa29ca910a75b0f1595cf32263f88b08a43afcb317cb4afc', true, '{}'::jsonb, now() - interval '40 minutes'),
+  ('33333333-3333-4333-8333-333333330002', NULL, 'rest_nizams_biryani', 'Zoya Mirza', '9849013302', 'zoya@nizamsbiryani.in', 'manager', 'scrypt:b2c3d4e5f60718293a4b5c6d7e8f90a1:f28e9b99e28cbdc65df30a163e785bf439a461508aea138f3edcd20f560ee9e86599edf3fa7acbc595cd6a8bbda9251685406a85cbde62771760588625f6a840', true, '{}'::jsonb, now() - interval '2 hours'),
+  ('33333333-3333-4333-8333-333333330003', NULL, 'rest_nizams_biryani', 'Imran Qureshi', '9849013303', 'imran@nizamsbiryani.in', 'cashier', 'scrypt:c3d4e5f60718293a4b5c6d7e8f90a1b2:919d76acc03faee143ba0c1a387776a44a6fdfd77c2af331e4d7a2b6a217637bd916bf85745eefc99bb6875768be818390e271eda5af2a3489071d08388c77e3', true, '{}'::jsonb, now() - interval '50 minutes'),
+  ('33333333-3333-4333-8333-333333330004', NULL, 'rest_nizams_biryani', 'Chef Salim Khan', '9849013304', 'salim@nizamsbiryani.in', 'chef', 'scrypt:d4e5f60718293a4b5c6d7e8f90a1b2c3:46d7a2461516805d87a0d9f7c50e8d53cf66c1b6b64a8fd9f5709b5f9009bfdc4f70bea899660d15633570dc74f554da2a702ca4b2f1f2e05a8993d4c53ea9ed', true, '{}'::jsonb, now() - interval '12 minutes')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.staff_activity_logs (
+  id, restaurant_id, staff_id, staff_name, staff_role, action, resource, details, created_at
+) VALUES
+  ('sal_sr_1', 'rest_spice_route', '11111111-1111-4111-8111-111111110001', 'Vikram Rao', 'owner', 'staff_created', 'staff', '{"targetName":"Deepak Nair","role":"waiter"}'::jsonb, now() - interval '3 days'),
+  ('sal_sr_2', 'rest_spice_route', '11111111-1111-4111-8111-111111110002', 'Meera Deshmukh', 'manager', 'pin_login', 'shift_pad', '{"device":"Front Tablet"}'::jsonb, now() - interval '2 hours'),
+  ('sal_sr_3', 'rest_spice_route', '11111111-1111-4111-8111-111111110004', 'Chef Ravi Kumar', 'chef', 'pin_login', 'kds', '{"station":"Tandoor & Grill"}'::jsonb, now() - interval '45 minutes'),
+  ('sal_sr_4', 'rest_spice_route', '11111111-1111-4111-8111-111111110003', 'Rohan Shetty', 'cashier', 'pin_login', 'pos', '{"counter":"Main Counter"}'::jsonb, now() - interval '15 minutes'),
+  ('sal_sr_5', 'rest_spice_route', '11111111-1111-4111-8111-111111110004', 'Chef Ravi Kumar', 'chef', 'permission_denied', 'coupons:manage', '{"reason":"Restricted to kitchen operations"}'::jsonb, now() - interval '10 minutes'),
+  ('sal_bc_1', 'rest_brew_crumb', '22222222-2222-4222-8222-222222220001', 'Ananya Kapoor', 'owner', 'staff_created', 'staff', '{"targetName":"Neha Joshi","role":"cashier"}'::jsonb, now() - interval '2 days'),
+  ('sal_bc_2', 'rest_brew_crumb', '22222222-2222-4222-8222-222222220002', 'Kabir Malhotra', 'manager', 'pin_login', 'shift_pad', '{"device":"Barista iPad"}'::jsonb, now() - interval '90 minutes'),
+  ('sal_bc_3', 'rest_brew_crumb', '22222222-2222-4222-8222-222222220003', 'Neha Joshi', 'cashier', 'pin_login', 'pos', '{"counter":"Espresso Bar"}'::jsonb, now() - interval '25 minutes'),
+  ('sal_bc_4', 'rest_brew_crumb', '22222222-2222-4222-8222-222222220004', 'Arjun Verma', 'chef', 'pin_login', 'kds', '{"station":"Bakery & Desserts"}'::jsonb, now() - interval '18 minutes'),
+  ('sal_nb_1', 'rest_nizams_biryani', '33333333-3333-4333-8333-333333330001', 'Farhan Siddiqui', 'owner', 'staff_created', 'staff', '{"targetName":"Chef Salim Khan","role":"chef"}'::jsonb, now() - interval '4 days'),
+  ('sal_nb_2', 'rest_nizams_biryani', '33333333-3333-4333-8333-333333330002', 'Zoya Mirza', 'manager', 'role_updated', 'staff', '{"targetName":"Imran Qureshi","role":"cashier"}'::jsonb, now() - interval '1 day'),
+  ('sal_nb_3', 'rest_nizams_biryani', '33333333-3333-4333-8333-333333330003', 'Imran Qureshi', 'cashier', 'pin_login', 'pos', '{"counter":"Dispatch Desk"}'::jsonb, now() - interval '50 minutes'),
+  ('sal_nb_4', 'rest_nizams_biryani', '33333333-3333-4333-8333-333333330004', 'Chef Salim Khan', 'chef', 'pin_login', 'kds', '{"station":"Dum Handi"}'::jsonb, now() - interval '12 minutes')
+ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
+-- Module: Inventory Management, Recipe Costing (BOM) & Auto Stock Deduction
+-- ============================================================================
+
+INSERT INTO public.inventory_items (
+  id, restaurant_id, name, sku, category, unit, current_stock, par_level, unit_cost, supplier_name, auto_86_menu_items, is_active
+) VALUES
+  -- Spice Route Kitchen (9 SKUs: 2 low_stock, 1 out_of_stock)
+  ('inv_sr_paneer', 'rest_spice_route', 'Malai Paneer', 'SR-DRY-001', 'dairy', 'kg', 4.500, 3.000, 380.0000, 'Nandini Dairy Co.', true, true),
+  ('inv_sr_chicken', 'rest_spice_route', 'Boneless Chicken Thigh', 'SR-PRT-001', 'protein', 'kg', 2.100, 4.000, 340.0000, 'FreshMeat Bengaluru', true, true),
+  ('inv_sr_butter', 'rest_spice_route', 'Cultured White Butter', 'SR-DRY-002', 'dairy', 'kg', 2.800, 1.500, 520.0000, 'Amul Institutional', false, true),
+  ('inv_sr_cream', 'rest_spice_route', 'Fresh Cooking Cream', 'SR-DRY-003', 'dairy', 'l', 3.500, 2.000, 240.0000, 'Amul Institutional', false, true),
+  ('inv_sr_tomato', 'rest_spice_route', 'Roma Tomatoes', 'SR-PRD-001', 'produce', 'kg', 12.000, 6.000, 48.0000, 'KR Market Greens', false, true),
+  ('inv_sr_basmati', 'rest_spice_route', 'Aged Basmati Rice', 'SR-OTH-001', 'other', 'kg', 18.000, 8.000, 118.0000, 'India Gate Wholesale', false, true),
+  ('inv_sr_dal', 'rest_spice_route', 'Whole Black Urad Dal', 'SR-OTH-002', 'other', 'kg', 5.400, 3.000, 145.0000, 'Deccan Pulses', false, true),
+  ('inv_sr_masala', 'rest_spice_route', 'House Garam Masala', 'SR-SPC-001', 'spices', 'g', 320.000, 500.000, 1.2000, 'Byadgi Spice House', false, true),
+  ('inv_sr_box', 'rest_spice_route', 'Kraft Delivery Container', 'SR-PKG-001', 'packaging', 'pcs', 0.000, 80.000, 9.5000, 'EcoPack India', false, true),
+  -- Brew & Crumb Café (8 SKUs: 2 low_stock, 1 out_of_stock)
+  ('inv_bc_beans', 'rest_brew_crumb', 'Arabica Espresso Beans', 'BC-BEV-001', 'beverage', 'g', 1400.000, 1000.000, 1.8500, 'Chikmagalur Roasters', true, true),
+  ('inv_bc_milk', 'rest_brew_crumb', 'Barista Full Cream Milk', 'BC-DRY-001', 'dairy', 'l', 3.200, 6.000, 68.0000, 'Akshayakalpa Farms', true, true),
+  ('inv_bc_syrup', 'rest_brew_crumb', 'Hazelnut Syrup', 'BC-BEV-002', 'beverage', 'ml', 1200.000, 750.000, 0.9500, 'Monin India', false, true),
+  ('inv_bc_tonic', 'rest_brew_crumb', 'Artisanal Tonic Water', 'BC-BEV-003', 'beverage', 'ml', 0.000, 1500.000, 0.3800, 'Svami Distributors', true, true),
+  ('inv_bc_choco', 'rest_brew_crumb', 'Belgian Cocoa Sauce', 'BC-BKR-001', 'bakery', 'g', 950.000, 600.000, 0.9200, 'Callebaut Partner', false, true),
+  ('inv_bc_bread', 'rest_brew_crumb', 'Sourdough Sandwich Loaf', 'BC-BKR-002', 'bakery', 'pcs', 18.000, 10.000, 14.0000, 'Subko Bakehouse Supply', true, true),
+  ('inv_bc_patty', 'rest_brew_crumb', 'Crispy Paneer Patty', 'BC-PRT-001', 'protein', 'pcs', 6.000, 12.000, 46.0000, 'Brew Prep Kitchen', true, true),
+  ('inv_bc_cup', 'rest_brew_crumb', 'Double-Wall Coffee Cup', 'BC-PKG-001', 'packaging', 'pcs', 210.000, 100.000, 6.5000, 'EcoPack India', false, true),
+  -- Nizam's Royal Biryani (8 SKUs: 2 low_stock, 1 out_of_stock)
+  ('inv_nb_basmati', 'rest_nizams_biryani', 'Extra-Long Dum Basmati', 'NB-OTH-001', 'other', 'kg', 24.000, 10.000, 132.0000, 'Charminar Grains', true, true),
+  ('inv_nb_chicken', 'rest_nizams_biryani', 'Biryani Cut Chicken', 'NB-PRT-001', 'protein', 'kg', 9.500, 6.000, 260.0000, 'Deccan Poultry', true, true),
+  ('inv_nb_mutton', 'rest_nizams_biryani', 'Tender Goat Shoulder', 'NB-PRT-002', 'protein', 'kg', 1.800, 4.000, 780.0000, 'Begum Bazar Meats', true, true),
+  ('inv_nb_paneer', 'rest_nizams_biryani', 'Diced Malai Paneer', 'NB-DRY-001', 'dairy', 'kg', 3.400, 2.000, 375.0000, 'Heritage Dairy', true, true),
+  ('inv_nb_ghee', 'rest_nizams_biryani', 'Pure Cow Ghee', 'NB-DRY-002', 'dairy', 'kg', 2.200, 1.500, 690.0000, 'Heritage Dairy', false, true),
+  ('inv_nb_saffron', 'rest_nizams_biryani', 'Kashmiri Saffron Strands', 'NB-SPC-001', 'spices', 'g', 0.000, 10.000, 240.0000, 'Pampore Imports', false, true),
+  ('inv_nb_eggs', 'rest_nizams_biryani', 'Farm Fresh Eggs', 'NB-PRT-003', 'protein', 'pcs', 28.000, 40.000, 7.5000, 'Secunderabad Farms', false, true),
+  ('inv_nb_handi', 'rest_nizams_biryani', 'Clay Dum Handi (Large)', 'NB-PKG-001', 'packaging', 'pcs', 42.000, 25.000, 28.0000, 'Hyderabad Potteries', false, true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.menu_item_recipes (
+  id, restaurant_id, menu_item_id, inventory_item_id, quantity_per_serving, waste_factor_percent
+) VALUES
+  -- Spice Route Kitchen
+  ('rcp_sr_1', 'rest_spice_route', 'item_sr_paneer_tikka', 'inv_sr_paneer', 0.160, 5.00),
+  ('rcp_sr_2', 'rest_spice_route', 'item_sr_paneer_tikka', 'inv_sr_cream', 0.030, 0.00),
+  ('rcp_sr_3', 'rest_spice_route', 'item_sr_paneer_tikka', 'inv_sr_masala', 8.000, 2.00),
+  ('rcp_sr_4', 'rest_spice_route', 'item_sr_butter_chicken', 'inv_sr_chicken', 0.200, 5.00),
+  ('rcp_sr_5', 'rest_spice_route', 'item_sr_butter_chicken', 'inv_sr_butter', 0.045, 0.00),
+  ('rcp_sr_6', 'rest_spice_route', 'item_sr_butter_chicken', 'inv_sr_cream', 0.040, 0.00),
+  ('rcp_sr_7', 'rest_spice_route', 'item_sr_butter_chicken', 'inv_sr_tomato', 0.180, 8.00),
+  ('rcp_sr_8', 'rest_spice_route', 'item_sr_paneer_bm', 'inv_sr_paneer', 0.150, 4.00),
+  ('rcp_sr_9', 'rest_spice_route', 'item_sr_paneer_bm', 'inv_sr_butter', 0.040, 0.00),
+  ('rcp_sr_10', 'rest_spice_route', 'item_sr_paneer_bm', 'inv_sr_tomato', 0.160, 6.00),
+  ('rcp_sr_11', 'rest_spice_route', 'item_sr_dal_makhani', 'inv_sr_dal', 0.120, 3.00),
+  ('rcp_sr_12', 'rest_spice_route', 'item_sr_dal_makhani', 'inv_sr_butter', 0.035, 0.00),
+  ('rcp_sr_13', 'rest_spice_route', 'item_sr_dal_makhani', 'inv_sr_cream', 0.030, 0.00),
+  ('rcp_sr_14', 'rest_spice_route', 'item_sr_jeera_rice', 'inv_sr_basmati', 0.140, 2.00),
+  ('rcp_sr_15', 'rest_spice_route', 'item_sr_jeera_rice', 'inv_sr_butter', 0.015, 0.00),
+  -- Brew & Crumb Café
+  ('rcp_bc_1', 'rest_brew_crumb', 'item_bc_cappuccino', 'inv_bc_beans', 18.000, 5.00),
+  ('rcp_bc_2', 'rest_brew_crumb', 'item_bc_cappuccino', 'inv_bc_milk', 0.180, 4.00),
+  ('rcp_bc_3', 'rest_brew_crumb', 'item_bc_cappuccino', 'inv_bc_cup', 1.000, 0.00),
+  ('rcp_bc_4', 'rest_brew_crumb', 'item_bc_hazelnut_latte', 'inv_bc_beans', 18.000, 5.00),
+  ('rcp_bc_5', 'rest_brew_crumb', 'item_bc_hazelnut_latte', 'inv_bc_milk', 0.220, 4.00),
+  ('rcp_bc_6', 'rest_brew_crumb', 'item_bc_hazelnut_latte', 'inv_bc_syrup', 25.000, 2.00),
+  ('rcp_bc_7', 'rest_brew_crumb', 'item_bc_espresso_tonic', 'inv_bc_beans', 18.000, 5.00),
+  ('rcp_bc_8', 'rest_brew_crumb', 'item_bc_espresso_tonic', 'inv_bc_tonic', 180.000, 0.00),
+  ('rcp_bc_9', 'rest_brew_crumb', 'item_bc_choco_shake', 'inv_bc_milk', 0.240, 3.00),
+  ('rcp_bc_10', 'rest_brew_crumb', 'item_bc_choco_shake', 'inv_bc_choco', 45.000, 3.00),
+  ('rcp_bc_11', 'rest_brew_crumb', 'item_bc_bombay_sandwich', 'inv_bc_bread', 2.000, 0.00),
+  ('rcp_bc_12', 'rest_brew_crumb', 'item_bc_paneer_burger', 'inv_bc_patty', 1.000, 0.00),
+  -- Nizam's Royal Biryani
+  ('rcp_nb_1', 'rest_nizams_biryani', 'item_nb_chicken_dum', 'inv_nb_basmati', 0.160, 4.00),
+  ('rcp_nb_2', 'rest_nizams_biryani', 'item_nb_chicken_dum', 'inv_nb_chicken', 0.220, 6.00),
+  ('rcp_nb_3', 'rest_nizams_biryani', 'item_nb_chicken_dum', 'inv_nb_ghee', 0.025, 0.00),
+  ('rcp_nb_4', 'rest_nizams_biryani', 'item_nb_mutton_dum', 'inv_nb_basmati', 0.160, 4.00),
+  ('rcp_nb_5', 'rest_nizams_biryani', 'item_nb_mutton_dum', 'inv_nb_mutton', 0.200, 6.00),
+  ('rcp_nb_6', 'rest_nizams_biryani', 'item_nb_mutton_dum', 'inv_nb_ghee', 0.030, 0.00),
+  ('rcp_nb_7', 'rest_nizams_biryani', 'item_nb_paneer_biryani', 'inv_nb_basmati', 0.150, 3.00),
+  ('rcp_nb_8', 'rest_nizams_biryani', 'item_nb_paneer_biryani', 'inv_nb_paneer', 0.150, 4.00),
+  ('rcp_nb_9', 'rest_nizams_biryani', 'item_nb_egg_dum', 'inv_nb_basmati', 0.150, 3.00),
+  ('rcp_nb_10', 'rest_nizams_biryani', 'item_nb_egg_dum', 'inv_nb_eggs', 2.000, 0.00),
+  ('rcp_nb_11', 'rest_nizams_biryani', 'item_nb_chicken_handi', 'inv_nb_basmati', 0.450, 4.00),
+  ('rcp_nb_12', 'rest_nizams_biryani', 'item_nb_chicken_handi', 'inv_nb_chicken', 0.650, 5.00),
+  ('rcp_nb_13', 'rest_nizams_biryani', 'item_nb_chicken_handi', 'inv_nb_handi', 1.000, 0.00)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.inventory_transactions (
+  id, restaurant_id, inventory_item_id, order_id, tx_type, quantity_delta, stock_after, unit_cost_snapshot, note, actor_name, created_at
+) VALUES
+  ('itx_sr_1', 'rest_spice_route', 'inv_sr_paneer', NULL, 'purchase_restock', 6.000, 6.000, 380.0000, 'Morning dairy delivery', 'Meera Deshmukh', now() - interval '3 days'),
+  ('itx_sr_2', 'rest_spice_route', 'inv_sr_chicken', NULL, 'purchase_restock', 5.000, 5.000, 340.0000, 'Weekly butcher invoice #412', 'Meera Deshmukh', now() - interval '2 days'),
+  ('itx_sr_3', 'rest_spice_route', 'inv_sr_tomato', NULL, 'wastage', -1.200, 12.000, 48.0000, 'Bruised produce discarded during prep', 'Chef Ravi Kumar', now() - interval '1 day'),
+  ('itx_sr_4', 'rest_spice_route', 'inv_sr_paneer', 'ORD-1101', 'order_deduction', -0.336, 4.500, 380.0000, 'Auto-deduction for demo order', 'System', now() - interval '6 hours'),
+  ('itx_sr_5', 'rest_spice_route', 'inv_sr_box', NULL, 'manual_adjustment', -80.000, 0.000, 9.5000, 'Stocktake reconciliation', 'Vikram Rao', now() - interval '2 hours'),
+  ('itx_bc_1', 'rest_brew_crumb', 'inv_bc_beans', NULL, 'purchase_restock', 2000.000, 2000.000, 1.8500, 'Fresh roast batch #19', 'Kabir Malhotra', now() - interval '4 days'),
+  ('itx_bc_2', 'rest_brew_crumb', 'inv_bc_milk', NULL, 'purchase_restock', 12.000, 12.000, 68.0000, 'Farm milk crate', 'Kabir Malhotra', now() - interval '2 days'),
+  ('itx_bc_3', 'rest_brew_crumb', 'inv_bc_beans', NULL, 'wastage', -85.000, 1400.000, 1.8500, 'Morning grinder dial-in waste', 'Arjun Verma', now() - interval '1 day'),
+  ('itx_bc_4', 'rest_brew_crumb', 'inv_bc_milk', 'ORD-2101', 'order_deduction', -0.374, 3.200, 68.0000, 'Auto-deduction for demo order', 'System', now() - interval '5 hours'),
+  ('itx_bc_5', 'rest_brew_crumb', 'inv_bc_tonic', NULL, 'manual_adjustment', -500.000, 0.000, 0.3800, 'Damaged crate written off', 'Ananya Kapoor', now() - interval '3 hours'),
+  ('itx_nb_1', 'rest_nizams_biryani', 'inv_nb_basmati', NULL, 'purchase_restock', 30.000, 30.000, 132.0000, 'Monthly rice sack delivery', 'Zoya Mirza', now() - interval '5 days'),
+  ('itx_nb_2', 'rest_nizams_biryani', 'inv_nb_mutton', NULL, 'purchase_restock', 5.000, 5.000, 780.0000, 'Morning butcher delivery', 'Zoya Mirza', now() - interval '2 days'),
+  ('itx_nb_3', 'rest_nizams_biryani', 'inv_nb_eggs', NULL, 'wastage', -4.000, 28.000, 7.5000, 'Cracked during boiling', 'Chef Salim Khan', now() - interval '1 day'),
+  ('itx_nb_4', 'rest_nizams_biryani', 'inv_nb_chicken', 'ORD-3101', 'order_deduction', -0.466, 9.500, 260.0000, 'Auto-deduction for demo order', 'System', now() - interval '4 hours'),
+  ('itx_nb_5', 'rest_nizams_biryani', 'inv_nb_saffron', NULL, 'manual_adjustment', -5.000, 0.000, 240.0000, 'Used in weekend catering batch', 'Farhan Siddiqui', now() - interval '2 hours')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.restaurant_expenses (
+  id, restaurant_id, title, category, amount, expense_date, payment_method, is_recurring_monthly, vendor_name, note, created_by
+) VALUES
+  -- Spice Route Kitchen
+  ('exp_sr_1', 'rest_spice_route', 'Outlet Rent — Indiranagar', 'rent', 85000.00, date_trunc('month', current_date)::date, 'bank_transfer', true, 'Prestige Commercial Estates', 'Monthly lease', 'Meera Deshmukh'),
+  ('exp_sr_2', 'rest_spice_route', 'Kitchen & Floor Staff Payroll', 'salaries', 142000.00, date_trunc('month', current_date)::date, 'bank_transfer', true, 'Internal Payroll', '6 full-time staff', 'Meera Deshmukh'),
+  ('exp_sr_3', 'rest_spice_route', 'ThaliDesk Growth SaaS Plan', 'software', 1999.00, date_trunc('month', current_date)::date, 'upi', true, 'ThaliDesk', 'Monthly subscription', 'Meera Deshmukh'),
+  ('exp_sr_4', 'rest_spice_route', 'BESCOM Electricity Bill', 'utilities', 18450.00, current_date - 4, 'upi', false, 'BESCOM', 'Kitchen load meter', 'Meera Deshmukh'),
+  ('exp_sr_5', 'rest_spice_route', 'Commercial LPG Refills (4x 19kg)', 'utilities', 7600.00, current_date - 2, 'cash', false, 'Indane Gas Agency', 'Tandoor & range burners', 'Vikram Rao'),
+  ('exp_sr_6', 'rest_spice_route', 'Eco Kraft Meal Boxes Batch', 'packaging', 6200.00, current_date - 6, 'upi', false, 'GreenPack India', '650 leak-proof containers', 'Vikram Rao'),
+  ('exp_sr_7', 'rest_spice_route', 'Instagram Local Reels Boost', 'marketing', 4500.00, current_date - 3, 'card', false, 'Meta Ads', 'Weekend dinner promo', 'Meera Deshmukh'),
+  -- Brew & Crumb Cafe
+  ('exp_bc_1', 'rest_brew_crumb', 'Cafe Rent — Bandra West', 'rent', 95000.00, date_trunc('month', current_date)::date, 'bank_transfer', true, 'Seaface Properties', 'Corner retail unit', 'Kabir Malhotra'),
+  ('exp_bc_2', 'rest_brew_crumb', 'Barista & Bakery Payroll', 'salaries', 118000.00, date_trunc('month', current_date)::date, 'bank_transfer', true, 'Internal Payroll', '5 full-time staff', 'Kabir Malhotra'),
+  ('exp_bc_3', 'rest_brew_crumb', 'ThaliDesk Pro SaaS Plan', 'software', 3499.00, date_trunc('month', current_date)::date, 'card', true, 'ThaliDesk', 'Monthly subscription', 'Kabir Malhotra'),
+  ('exp_bc_4', 'rest_brew_crumb', 'Specialty Roaster Bean Drop', 'ingredients_direct', 14800.00, current_date - 5, 'bank_transfer', false, 'Blue Tokai Roasters', '8kg espresso blend', 'Kabir Malhotra'),
+  ('exp_bc_5', 'rest_brew_crumb', 'Espresso Machine Descaling AMC', 'maintenance', 3200.00, current_date - 3, 'upi', false, 'LaMarzocco Service', 'Group head gasket service', 'Ananya Kapoor'),
+  ('exp_bc_6', 'rest_brew_crumb', 'Printed Double-Wall Cups (1000)', 'packaging', 5400.00, current_date - 7, 'upi', false, 'CupCraft Mumbai', '8oz & 12oz lids', 'Ananya Kapoor'),
+  ('exp_bc_7', 'rest_brew_crumb', 'Adani Electricity Bill', 'utilities', 14200.00, current_date - 1, 'upi', false, 'Adani Electricity', 'Monthly AC & chillers', 'Kabir Malhotra'),
+  -- Nizam's Royal Biryani
+  ('exp_nb_1', 'rest_nizams_biryani', 'Central Kitchen Rent — Jubilee Hills', 'rent', 72000.00, date_trunc('month', current_date)::date, 'bank_transfer', true, 'Deccan Realty', 'Cloud kitchen lease', 'Zoya Mirza'),
+  ('exp_nb_2', 'rest_nizams_biryani', 'Cooks & Riders Payroll', 'salaries', 128000.00, date_trunc('month', current_date)::date, 'bank_transfer', true, 'Internal Payroll', '7 full-time staff', 'Zoya Mirza'),
+  ('exp_nb_3', 'rest_nizams_biryani', 'ThaliDesk Growth SaaS Plan', 'software', 1999.00, date_trunc('month', current_date)::date, 'upi', true, 'ThaliDesk', 'Monthly subscription', 'Zoya Mirza'),
+  ('exp_nb_4', 'rest_nizams_biryani', 'Earthen Handi Pot Shipment', 'packaging', 9600.00, current_date - 5, 'cash', false, 'Charminar Terracotta', '400 clay dum handis', 'Farhan Siddiqui'),
+  ('exp_nb_5', 'rest_nizams_biryani', 'Local Rider Fuel Payouts', 'delivery_payout', 6800.00, current_date - 2, 'upi', false, 'In-House Fleet', 'Weekly direct delivery stipend', 'Farhan Siddiqui'),
+  ('exp_nb_6', 'rest_nizams_biryani', 'Commercial LPG Cylinders', 'utilities', 9500.00, current_date - 4, 'cash', false, 'HP Gas Agency', '5x 19kg cylinders', 'Zoya Mirza'),
+  ('exp_nb_7', 'rest_nizams_biryani', 'Google Search Local Ads', 'marketing', 3800.00, current_date - 1, 'card', false, 'Google Ads', 'Biryani near me campaign', 'Zoya Mirza')
+ON CONFLICT (id) DO NOTHING;
+
 COMMIT;
+
+
+

@@ -149,6 +149,23 @@ import {
   validateReferralApplication,
   type LoyaltySettings,
 } from '@/src/lib/loyaltyWallet';
+import {
+  DEFAULT_ESTIMATED_PREP_MINUTES,
+  DEFAULT_KDS_OVERDUE_MINUTES,
+  DEFAULT_KDS_STATIONS,
+  DEFAULT_KDS_WARN_MINUTES,
+  DEFAULT_PREP_STATION,
+  applyKdsActionToOrder,
+  buildMenuItemsByIdMap,
+  getRestaurantKdsStations,
+  normalizeEstimatedPrepMinutes,
+  normalizeKdsPriority,
+  normalizeKdsStationStatusMap,
+  normalizePrepStation,
+  sanitizeKdsStations,
+  setLocalKdsOrderOverride,
+  type KdsActionPayload,
+} from '@/src/lib/kdsEngine';
 import type {
   BillingStatus,
   BulkMenuImportItem,
@@ -158,6 +175,12 @@ import type {
   Coupon,
   CouponDiscountType,
   CreateRestaurantInput,
+  CrmCustomerListItem,
+  CrmSummary,
+  CrmWinbackCampaign,
+  CrmWinbackChannel,
+  Customer360Profile,
+  CustomerCrmProfile,
   AddressLabel,
   CustomerFavorite,
   CustomerFeedback,
@@ -184,6 +207,7 @@ import type {
   ReconcileReorderResult,
   Restaurant,
   RestaurantTable,
+  RfmSegment,
   SplitMode,
   SplitPaymentMethod,
   StaffMembership,
@@ -377,6 +401,22 @@ function migratePlatformData(raw: PlatformData): PlatformData {
         }
         return seedFallback?.customDomain;
       })(),
+      kdsStations: (() => {
+        const checked = sanitizeKdsStations(r.kdsStations);
+        if (checked.ok) return checked.stations;
+        if (seedFallback?.kdsStations && seedFallback.kdsStations.length > 0) {
+          return [...seedFallback.kdsStations];
+        }
+        return [...DEFAULT_KDS_STATIONS];
+      })(),
+      kdsWarnMinutes:
+        typeof r.kdsWarnMinutes === 'number' && Number.isFinite(r.kdsWarnMinutes)
+          ? Math.min(60, Math.max(1, Math.round(r.kdsWarnMinutes)))
+          : seedFallback?.kdsWarnMinutes ?? DEFAULT_KDS_WARN_MINUTES,
+      kdsOverdueMinutes:
+        typeof r.kdsOverdueMinutes === 'number' && Number.isFinite(r.kdsOverdueMinutes)
+          ? Math.min(120, Math.max(2, Math.round(r.kdsOverdueMinutes)))
+          : seedFallback?.kdsOverdueMinutes ?? DEFAULT_KDS_OVERDUE_MINUTES,
     };
   });
 
@@ -417,6 +457,13 @@ function migratePlatformData(raw: PlatformData): PlatformData {
         m.compareAtPrice !== undefined
           ? normalizeCompareAtPrice(m.compareAtPrice)
           : seedItem?.compareAtPrice ?? 0,
+      prepStation: normalizePrepStation(
+        m.prepStation,
+        seedItem?.prepStation ?? DEFAULT_PREP_STATION
+      ),
+      estimatedPrepMinutes: normalizeEstimatedPrepMinutes(
+        m.estimatedPrepMinutes ?? seedItem?.estimatedPrepMinutes ?? DEFAULT_ESTIMATED_PREP_MINUTES
+      ),
     };
   });
 
@@ -497,6 +544,20 @@ function migratePlatformData(raw: PlatformData): PlatformData {
           ? Math.max(0, Math.round(o.etaMinutes))
           : null,
       trackingEvents: normalizeTrackingEvents(o.trackingEvents),
+      kdsStationStatus: normalizeKdsStationStatusMap(o.kdsStationStatus),
+      kdsPriority: normalizeKdsPriority(o.kdsPriority),
+      kitchenStartedAt:
+        typeof o.kitchenStartedAt === 'string' || o.kitchenStartedAt === null
+          ? o.kitchenStartedAt
+          : null,
+      kitchenReadyAt:
+        typeof o.kitchenReadyAt === 'string' || o.kitchenReadyAt === null
+          ? o.kitchenReadyAt
+          : null,
+      kdsBumpedAt:
+        typeof o.kdsBumpedAt === 'string' || o.kdsBumpedAt === null
+          ? o.kdsBumpedAt
+          : null,
     };
   });
 
@@ -677,6 +738,33 @@ function migratePlatformData(raw: PlatformData): PlatformData {
     }
   }
 
+  const existingCrmProfiles: CustomerCrmProfile[] = Array.isArray(raw.customerCrmProfiles)
+    ? raw.customerCrmProfiles
+    : [];
+  const existingCrmKeys = new Set(
+    existingCrmProfiles.map((p) => `${p.restaurantId}:${p.customerPhone}`)
+  );
+  const customerCrmProfiles: CustomerCrmProfile[] = [...existingCrmProfiles];
+  for (const seedProf of seed.customerCrmProfiles ?? []) {
+    const k = `${seedProf.restaurantId}:${seedProf.customerPhone}`;
+    if (!existingCrmKeys.has(k)) {
+      customerCrmProfiles.push(seedProf);
+      existingCrmKeys.add(k);
+    }
+  }
+
+  const existingCampaigns: CrmWinbackCampaign[] = Array.isArray(raw.crmWinbackCampaigns)
+    ? raw.crmWinbackCampaigns
+    : [];
+  const existingCampIds = new Set(existingCampaigns.map((c) => c.id));
+  const crmWinbackCampaigns: CrmWinbackCampaign[] = [...existingCampaigns];
+  for (const seedCamp of seed.crmWinbackCampaigns ?? []) {
+    if (!existingCampIds.has(seedCamp.id)) {
+      crmWinbackCampaigns.push(seedCamp);
+      existingCampIds.add(seedCamp.id);
+    }
+  }
+
   return {
     ...raw,
     restaurants,
@@ -692,6 +780,8 @@ function migratePlatformData(raw: PlatformData): PlatformData {
     customerFavorites,
     loyaltyTransactions,
     customerReferrals,
+    customerCrmProfiles,
+    crmWinbackCampaigns,
   };
 }
 
@@ -1857,6 +1947,14 @@ export const dataService = {
     );
     const next: PlatformData = { ...data, orders: nextOrders };
     this.savePlatformData(next);
+    if (status === 'cancelled' && typeof window !== 'undefined') {
+      void fetch(
+        `/api/owner/tenants/${encodeURIComponent(restaurantId)}/orders/${encodeURIComponent(orderId)}/cancel`,
+        { method: 'POST', credentials: 'same-origin' }
+      ).catch(() => {
+        // Non-blocking: order remains cancelled even if optional inventory restore fails
+      });
+    }
     return next;
   },
 
@@ -1877,6 +1975,46 @@ export const dataService = {
     const next: PlatformData = { ...data, orders: nextOrders };
     this.savePlatformData(next);
     return next;
+  },
+
+  updateOrderKds(
+    data: PlatformData,
+    restaurantId: string,
+    orderId: string,
+    payload: KdsActionPayload,
+    options?: { trackingEnabled?: boolean }
+  ): { data: PlatformData; updatedOrder?: Order; error?: string; code?: string } {
+    const restaurant = data.restaurants.find((r) => r.id === restaurantId);
+    if (!restaurant) {
+      return { data, error: 'Restaurant not found.', code: 'RESTAURANT_NOT_FOUND' };
+    }
+    const existing = data.orders.find(
+      (o) => o.id === orderId && o.restaurantId === restaurantId
+    );
+    if (!existing) {
+      return { data, error: 'Order not found.', code: 'ORDER_NOT_FOUND' };
+    }
+    const stations = getRestaurantKdsStations(restaurant);
+    const menuItemsById = buildMenuItemsByIdMap(
+      data.menuItems.filter((m) => m.restaurantId === restaurantId)
+    );
+    const applied = applyKdsActionToOrder({
+      order: existing,
+      payload,
+      menuItemsById,
+      fallbackStation: stations[0],
+      trackingEnabled: options?.trackingEnabled,
+    });
+    if (!applied.ok) {
+      return { data, error: applied.error, code: applied.code };
+    }
+    setLocalKdsOrderOverride(applied.updatedOrder);
+    const nextOrders = data.orders.map((o) =>
+      o.id === orderId && o.restaurantId === restaurantId ? applied.updatedOrder : o
+    );
+    const next: PlatformData = { ...data, orders: nextOrders };
+    this.savePlatformData(next);
+    return { data: next, updatedOrder: applied.updatedOrder };
   },
 
   updateOrderPaymentStatus(
@@ -2869,6 +3007,7 @@ export const dataService = {
       loyaltyWalletEnabled?: boolean;
       isScheduled?: boolean;
       scheduledFor?: string;
+      whatsappOptIn?: boolean;
     }
   ): Promise<{ data: PlatformData; carts: CartByRestaurant; order: Order }> {
     const { restaurant } = params;
@@ -3052,6 +3191,9 @@ export const dataService = {
       redeemLoyaltyPoints: clientValidated.loyaltyRedeemed,
       submittedDeliveryFee: clientValidated.deliveryFee,
       submittedGrandTotal: clientValidated.grandTotal,
+      ...(typeof params.whatsappOptIn === 'boolean'
+        ? { whatsappOptIn: params.whatsappOptIn }
+        : {}),
       items: cartItems.map((c) => ({
         menuItemId: c.menuItemId,
         qty: c.qty,
@@ -3380,6 +3522,22 @@ export const dataService = {
       .eq('restaurant_id', restaurantId);
 
     if (error) throw new Error(error.message);
+    if (status === 'cancelled' && typeof window !== 'undefined') {
+      try {
+        const { data: sessionData } = await client.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        await fetch(
+          `/api/owner/tenants/${encodeURIComponent(restaurantId)}/orders/${encodeURIComponent(orderId)}/cancel`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+          }
+        );
+      } catch {
+        // Non-blocking: order stays cancelled even if optional inventory restore fails
+      }
+    }
     return {
       ...data,
       orders: data.orders.map((o) =>
@@ -5262,6 +5420,195 @@ export const dataService = {
       throw new Error(json?.error || 'Could not save Feedback Shield settings.');
     }
     return json.settings;
+  },
+
+  async fetchCrmCustomers(
+    restaurantId: string,
+    params?: {
+      segment?: RfmSegment | 'all';
+      optIn?: 'all' | 'opted_in' | 'opted_out';
+      search?: string;
+    }
+  ): Promise<{
+    customers: CrmCustomerListItem[];
+    summary: CrmSummary;
+    campaigns: CrmWinbackCampaign[];
+  }> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = {};
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const qs = new URLSearchParams();
+    if (params?.segment && params.segment !== 'all') qs.set('segment', params.segment);
+    if (params?.optIn && params.optIn !== 'all') qs.set('optIn', params.optIn);
+    if (params?.search && params.search.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/crm/customers${suffix}`,
+      { headers, cache: 'no-store' }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      customers?: CrmCustomerListItem[];
+      summary?: CrmSummary;
+      campaigns?: CrmWinbackCampaign[];
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.summary) {
+      throw new Error(json?.error || 'Could not load CRM customers.');
+    }
+    return {
+      customers: json.customers ?? [],
+      summary: json.summary,
+      campaigns: json.campaigns ?? [],
+    };
+  },
+
+  async fetchCustomer360(
+    restaurantId: string,
+    phone: string
+  ): Promise<Customer360Profile> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = {};
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/crm/customers/${encodeURIComponent(phone)}`,
+      { headers, cache: 'no-store' }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      customer360?: Customer360Profile;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.customer360) {
+      throw new Error(json?.error || 'Could not load Customer 360 profile.');
+    }
+    return json.customer360;
+  },
+
+  async updateCustomerCrmProfile(
+    restaurantId: string,
+    phone: string,
+    patch: {
+      displayName?: string;
+      tags?: string[];
+      notes?: string;
+      whatsappOptIn?: boolean;
+      preferredOrderType?: OrderType | null;
+    }
+  ): Promise<CustomerCrmProfile> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/crm/customers/${encodeURIComponent(phone)}`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(patch),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      profile?: CustomerCrmProfile;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.profile) {
+      throw new Error(json?.error || 'Could not update CRM profile.');
+    }
+    return json.profile;
+  },
+
+  async exportCrmCustomersCsv(
+    restaurantId: string,
+    params?: { segment?: RfmSegment | 'all'; optIn?: 'all' | 'opted_in' | 'opted_out' }
+  ): Promise<string> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = {};
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const qs = new URLSearchParams();
+    if (params?.segment && params.segment !== 'all') qs.set('segment', params.segment);
+    if (params?.optIn && params.optIn !== 'all') qs.set('optIn', params.optIn);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/crm/export${suffix}`,
+      { headers, cache: 'no-store' }
+    );
+    if (!res.ok) {
+      const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(errJson?.error || 'Could not export CSV.');
+    }
+    return res.text();
+  },
+
+  async createWinbackCampaign(
+    restaurantId: string,
+    input: {
+      name: string;
+      targetSegment: RfmSegment | 'all';
+      channel: CrmWinbackChannel;
+      couponCode?: string;
+      messageTemplate: string;
+    }
+  ): Promise<{
+    campaign: CrmWinbackCampaign;
+    recipients: Array<{ phone: string; name: string; message: string; whatsappUrl: string }>;
+  }> {
+    const client = getSupabaseClient();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (client) {
+      const { data: sessionData } = await client.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/owner/tenants/${encodeURIComponent(restaurantId)}/crm/winback`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(input),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as {
+      campaign?: CrmWinbackCampaign;
+      recipients?: Array<{ phone: string; name: string; message: string; whatsappUrl: string }>;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.campaign) {
+      throw new Error(json?.error || 'Could not launch win-back campaign.');
+    }
+    return {
+      campaign: json.campaign,
+      recipients: json.recipients ?? [],
+    };
+  },
+
+  async optOutCrmWhatsapp(restaurantId: string, phone: string): Promise<{ optedOut: boolean }> {
+    const res = await fetch(
+      `/api/tenants/${encodeURIComponent(restaurantId)}/crm/opt-out`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone }),
+      }
+    );
+    const json = (await res.json().catch(() => null)) as { optedOut?: boolean; error?: string } | null;
+    if (!res.ok) {
+      throw new Error(json?.error || 'Could not update WhatsApp opt-out preference.');
+    }
+    return { optedOut: Boolean(json?.optedOut ?? true) };
   },
 };
 

@@ -14,6 +14,7 @@ import {
   type CustomerFeedbackRow,
 } from '@/src/lib/supabaseMappers';
 import { sanitizeText } from '@/src/lib/security';
+import { assertStaffShiftPermission } from '@/src/lib/staffRbac';
 import type { FeedbackResolutionStatus } from '@/src/types';
 
 const ALLOWED_STATUSES = new Set<FeedbackResolutionStatus>([
@@ -40,6 +41,11 @@ export async function PATCH(
   if (!featureGate.allowed) {
     return featureGate.response;
   }
+
+  const shiftGuard = await assertStaffShiftPermission(req, restaurantId, 'feedback:manage', {
+    resource: `feedback:${feedbackId}`,
+  });
+  if (!shiftGuard.allowed) return shiftGuard.response;
 
   let body: Record<string, unknown>;
   try {

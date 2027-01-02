@@ -24,6 +24,7 @@ import {
   validateSubdomain,
 } from '@/src/lib/tenantRouting';
 import { GET as resolveTenantGet } from '@/app/api/tenants/resolve/route';
+import { middleware } from '@/middleware';
 
 describe('Module #1: normalizeHostname & Host-Header Injection Protection', () => {
   it('normalizes valid hostnames, strips valid ports, and lowercases cleanly', () => {
@@ -87,6 +88,8 @@ describe('Module #1: resolveTenantHost routing classification', () => {
       '127.0.0.1:3000',
       'thalidesk.in',
       'my-app.vercel.app',
+      'ai.studio',
+      'wizer-thalidesk.ai.studio',
       'preview.aistudio.google.com',
       'foo.googleusercontent.com',
       'demo.web.app',
@@ -96,6 +99,18 @@ describe('Module #1: resolveTenantHost routing classification', () => {
     for (const host of platformHosts) {
       assert.equal(resolveTenantHost(host).type, 'platform', `Expected ${host} to be platform`);
     }
+  });
+
+  it('keeps spice-route.thalidesk.in as subdomain and order.spiceroute.in as custom_domain alongside wizer-thalidesk.ai.studio', () => {
+    assert.equal(resolveTenantHost('wizer-thalidesk.ai.studio').type, 'platform');
+    assert.equal(resolveTenantHost('wizer-thalidesk.ai.studio:443').type, 'platform');
+    assert.equal(resolveTenantHost('wizer-thalidesk.ai.studio.').type, 'platform');
+    assert.equal(resolveTenantHost('wizer-thalidesk.ai.studio.:443').type, 'platform');
+    assert.equal(resolveTenantHost('ai.studio.').type, 'platform');
+    assert.equal(resolveTenantHost('ai.studio:443').type, 'platform');
+    assert.equal(resolveTenantHost('wizer-thalidesk.ai.studio..').type, 'invalid');
+    assert.equal(resolveTenantHost('spice-route.thalidesk.in').type, 'subdomain');
+    assert.equal(resolveTenantHost('order.spiceroute.in').type, 'custom_domain');
   });
 
   it('marks injected/malformed hosts as invalid', () => {
@@ -109,6 +124,28 @@ describe('Module #1: resolveTenantHost routing classification', () => {
     }
     assert.equal(shouldSkipTenantRewrite('/'), false);
     assert.equal(shouldSkipTenantRewrite('/menu'), false);
+  });
+
+  it('bypasses tenant rewriting in middleware for comma-separated x-forwarded-host and trailing-dot ai.studio', async () => {
+    const reqForwarded = new NextRequest('http://localhost:3000/', {
+      headers: {
+        host: '',
+        'x-forwarded-host': 'wizer-thalidesk.ai.studio, internal.run.app',
+      },
+    });
+    // NextRequest always populates host from URL unless deleted; verify via headers.delete if supported
+    const resForwarded = await middleware(reqForwarded);
+    assert.equal(resForwarded.status, 200);
+    assert.equal(resForwarded.headers.get('x-thalidesk-tenant-slug'), null);
+
+    const reqTrailingDot = new NextRequest('http://wizer-thalidesk.ai.studio/', {
+      headers: {
+        host: 'wizer-thalidesk.ai.studio.:443',
+      },
+    });
+    const resTrailingDot = await middleware(reqTrailingDot);
+    assert.equal(resTrailingDot.status, 200);
+    assert.equal(resTrailingDot.headers.get('x-thalidesk-tenant-slug'), null);
   });
 });
 
@@ -137,6 +174,7 @@ describe('Module #1: validateSubdomain & validateCustomDomain', () => {
     assert.equal(validateCustomDomain('order.spiceroute.in:3000').valid, false);
     assert.equal(validateCustomDomain('foo.thalidesk.in').valid, false);
     assert.equal(validateCustomDomain('foo.vercel.app').valid, false);
+    assert.equal(validateCustomDomain('wizer-thalidesk.ai.studio').valid, false);
     assert.equal(validateCustomDomain('127.0.0.1').valid, false);
   });
 

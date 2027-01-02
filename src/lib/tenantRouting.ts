@@ -31,6 +31,7 @@ export const PLATFORM_EXACT_HOSTS: readonly string[] = [
 
 export const PLATFORM_HOST_SUFFIXES: readonly string[] = [
   '.vercel.app',
+  '.ai.studio',
   '.aistudio.google.com',
   '.googleusercontent.com',
   '.web.app',
@@ -117,28 +118,29 @@ export function normalizeHostname(rawHost: unknown): string | null {
   }
 
   const lower = hostPart.toLowerCase();
-  if (!lower || lower.length > 253) return null;
-  if (lower.startsWith('.') || lower.endsWith('.') || lower.includes('..')) {
+  const canonical = lower.endsWith('.') ? lower.slice(0, -1) : lower;
+  if (!canonical || canonical.length > 253) return null;
+  if (canonical.startsWith('.') || canonical.endsWith('.') || canonical.includes('..')) {
     return null;
   }
 
   // Single-label localhost is valid; IPv4 literal checked cleanly
-  if (lower === 'localhost') return 'localhost';
-  if (IPV4_RE.test(lower)) {
-    const octets = lower.split('.').map(Number);
+  if (canonical === 'localhost') return 'localhost';
+  if (IPV4_RE.test(canonical)) {
+    const octets = canonical.split('.').map(Number);
     if (octets.every((n) => n >= 0 && n <= 255)) {
-      return lower;
+      return canonical;
     }
     return null;
   }
 
-  const labels = lower.split('.');
+  const labels = canonical.split('.');
   if (labels.length < 2) return null;
   for (const label of labels) {
     if (!LABEL_RE.test(label)) return null;
   }
 
-  return lower;
+  return canonical;
 }
 
 /**

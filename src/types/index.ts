@@ -155,12 +155,62 @@ export interface ResolvedFeature {
 export type OwnerTab =
   | 'pos'
   | 'orders'
+  | 'kds'
   | 'menu'
+  | 'inventory'
   | 'settings'
   | 'coupons'
   | 'crm'
   | 'qr_posters'
-  | 'analytics';
+  | 'analytics'
+  | 'staff';
+
+export type KdsStationStatus = 'pending' | 'preparing' | 'ready';
+
+export type KdsPriority = 'normal' | 'rush';
+
+export type KdsSlaLevel = 'fresh' | 'warning' | 'overdue' | 'ready';
+
+export type KdsTicketAction =
+  | 'start'
+  | 'ready'
+  | 'bump'
+  | 'recall'
+  | 'set_priority'
+  | 'station_update';
+
+export interface KdsGroupedStationItems {
+  station: string;
+  status: KdsStationStatus;
+  items: OrderItem[];
+}
+
+export interface KdsAllDayCountItem {
+  key: string;
+  name: string;
+  variantName: string;
+  station: string;
+  qty: number;
+  isVeg: boolean;
+}
+
+export interface KdsMetrics {
+  activeTickets: number;
+  pendingCount: number;
+  preparingCount: number;
+  overdueCount: number;
+  readyCount: number;
+  rushCount: number;
+  avgPrepMinutes: number;
+}
+
+export interface KdsTicket {
+  order: Order;
+  ageMinutes: number;
+  slaLevel: KdsSlaLevel;
+  stations: KdsGroupedStationItems[];
+  estimatedPrepMinutes: number;
+}
 
 export interface BulkMenuImportItem {
   categoryName: string;
@@ -174,13 +224,11 @@ export interface BulkMenuImportItem {
 
 export type DataMode = 'supabase' | 'local';
 
-export type StaffRole = 'super_admin' | 'owner';
-
 export interface StaffMembership {
   id: string;
   userId: string;
   restaurantId: string | null;
-  role: StaffRole;
+  role: 'super_admin' | StaffRole;
 }
 
 export interface MenuItemVariant {
@@ -384,6 +432,9 @@ export interface Restaurant {
   suspendedReason?: string;
   suspendedAt?: string | null;
   suspendedBy?: string;
+  kdsStations?: string[];
+  kdsWarnMinutes?: number;
+  kdsOverdueMinutes?: number;
   createdAt: string;
 }
 
@@ -421,6 +472,8 @@ export interface MenuItem {
   isCombo?: boolean;
   comboItems?: ComboItem[];
   compareAtPrice?: number;
+  prepStation?: string;
+  estimatedPrepMinutes?: number;
 }
 
 export interface OrderItem {
@@ -482,6 +535,11 @@ export interface Order {
   etaMinutes?: number | null;
   trackingEvents?: TrackingEvent[];
   paymentSplits?: OrderPaymentSplit[];
+  kdsStationStatus?: Record<string, KdsStationStatus>;
+  kdsPriority?: KdsPriority;
+  kitchenStartedAt?: string | null;
+  kitchenReadyAt?: string | null;
+  kdsBumpedAt?: string | null;
   createdAt: string;
 }
 
@@ -604,6 +662,79 @@ export interface CustomerLoyaltySummary {
   recentTransactions: LoyaltyTransaction[];
 }
 
+export type RfmSegment = 'vip' | 'regular' | 'new' | 'at_risk' | 'churned';
+
+export type CrmWinbackChannel = 'whatsapp' | 'sms';
+
+export interface CustomerCrmProfile {
+  id: string;
+  restaurantId: string;
+  customerPhone: string;
+  displayName?: string;
+  tags: string[];
+  notes: string;
+  whatsappOptIn: boolean;
+  whatsappOptInAt?: string | null;
+  whatsappOptOutAt?: string | null;
+  preferredOrderType?: OrderType | null;
+  lastCampaignSentAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CrmWinbackCampaign {
+  id: string;
+  restaurantId: string;
+  name: string;
+  targetSegment: RfmSegment | 'all';
+  channel: CrmWinbackChannel;
+  couponCode?: string | null;
+  messageTemplate: string;
+  recipientCount: number;
+  excludedOptOutCount: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface CrmCustomerListItem extends CustomerRecord {
+  restaurantId: string;
+  segment: RfmSegment;
+  daysSinceLastOrder: number;
+  averageOrderValue: number;
+  tags: string[];
+  notes: string;
+  whatsappOptIn: boolean;
+  whatsappOptInAt?: string | null;
+  whatsappOptOutAt?: string | null;
+  favoriteCount: number;
+  addressCount: number;
+  feedbackCount: number;
+  avgRating: number | null;
+  lastCampaignSentAt?: string | null;
+  preferredOrderType?: OrderType | null;
+}
+
+export interface CrmSummary {
+  totalCustomers: number;
+  repeatCustomerRate: number;
+  totalRevenue: number;
+  avgCustomerLtv: number;
+  optedInCount: number;
+  optedOutCount: number;
+  segmentCounts: Record<RfmSegment, number>;
+}
+
+export interface Customer360Profile {
+  customer: CrmCustomerListItem;
+  profile: CustomerCrmProfile | null;
+  orders: Order[];
+  favoriteItems: Array<{ menuItemId: string; name: string; price: number; isVeg: boolean; createdAt: string }>;
+  savedAddresses: CustomerSavedAddress[];
+  loyaltyTransactions: LoyaltyTransaction[];
+  feedback: CustomerFeedback[];
+  campaigns: CrmWinbackCampaign[];
+}
+
 export interface PlatformData {
   restaurants: Restaurant[];
   categories: Category[];
@@ -619,6 +750,236 @@ export interface PlatformData {
   customerFavorites?: CustomerFavorite[];
   loyaltyTransactions?: LoyaltyTransaction[];
   customerReferrals?: CustomerReferral[];
+  customerCrmProfiles?: CustomerCrmProfile[];
+  crmWinbackCampaigns?: CrmWinbackCampaign[];
+  staffMembers?: StaffMember[];
+  staffActivityLogs?: StaffActivityLog[];
+  inventoryItems?: InventoryItem[];
+  menuItemRecipes?: MenuItemRecipe[];
+  inventoryTransactions?: InventoryTransaction[];
+  restaurantExpenses?: RestaurantExpense[];
+}
+
+export type InventoryCategory =
+  | 'produce'
+  | 'dairy'
+  | 'spices'
+  | 'protein'
+  | 'bakery'
+  | 'beverage'
+  | 'packaging'
+  | 'other';
+
+export type InventoryUnit = 'g' | 'kg' | 'ml' | 'l' | 'pcs';
+
+export type InventoryTxType =
+  | 'purchase_restock'
+  | 'order_deduction'
+  | 'order_cancel_restore'
+  | 'wastage'
+  | 'manual_adjustment';
+
+export type InventoryStockStatus = 'healthy' | 'low_stock' | 'out_of_stock';
+
+export type FoodCostBand = 'ideal' | 'watch' | 'high';
+
+export interface InventoryItem {
+  id: string;
+  restaurantId: string;
+  name: string;
+  sku: string;
+  category: InventoryCategory;
+  unit: InventoryUnit;
+  currentStock: number;
+  parLevel: number;
+  unitCost: number;
+  supplierName: string;
+  auto86MenuItems: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InventoryItemWithMeta extends InventoryItem {
+  stockStatus: InventoryStockStatus;
+  linkedDishCount: number;
+  stockValue: number;
+}
+
+export interface MenuItemRecipe {
+  id: string;
+  restaurantId: string;
+  menuItemId: string;
+  inventoryItemId: string;
+  quantityPerServing: number;
+  wasteFactorPercent: number;
+  updatedAt: string;
+}
+
+export interface InventoryTransaction {
+  id: string;
+  restaurantId: string;
+  inventoryItemId: string;
+  orderId?: string | null;
+  txType: InventoryTxType;
+  quantityDelta: number;
+  stockAfter: number;
+  unitCostSnapshot: number;
+  note: string;
+  actorName: string;
+  createdAt: string;
+}
+
+export interface InventoryLedgerEntry extends InventoryTransaction {
+  ingredientName: string;
+  ingredientUnit: InventoryUnit;
+  ingredientSku: string;
+}
+
+export interface FoodCostMetrics {
+  plateCost: number;
+  grossMarginAmount: number;
+  foodCostPercent: number;
+  marginPercent: number;
+  band: FoodCostBand;
+}
+
+export interface InventorySummary {
+  totalSkus: number;
+  totalStockValue: number;
+  lowStockCount: number;
+  outOfStockCount: number;
+  recentWastageCost: number;
+}
+
+export interface RecipeLineWithMeta {
+  id?: string;
+  inventoryItemId: string;
+  ingredientName: string;
+  unit: InventoryUnit;
+  unitCost: number;
+  currentStock: number;
+  quantityPerServing: number;
+  wasteFactorPercent: number;
+  effectiveQtyPerServing: number;
+  lineCost: number;
+}
+
+export interface RecipeDishSummary {
+  menuItemId: string;
+  name: string;
+  price: number;
+  isVeg: boolean;
+  inStock: boolean;
+  categoryId: string;
+  lines: RecipeLineWithMeta[];
+  plateCost: number;
+  grossMarginAmount: number;
+  foodCostPercent: number;
+  marginPercent: number;
+  band: FoodCostBand;
+  servingsAvailable: number | null;
+}
+
+export type StaffRole = 'owner' | 'manager' | 'cashier' | 'chef' | 'waiter';
+
+export type StaffPermission =
+  | 'orders:view'
+  | 'orders:manage'
+  | 'pos:use'
+  | 'kds:use'
+  | 'menu:edit'
+  | 'inventory:view'
+  | 'inventory:manage'
+  | 'coupons:manage'
+  | 'crm:view'
+  | 'crm:edit'
+  | 'feedback:manage'
+  | 'analytics:view'
+  | 'expenses:manage'
+  | 'settings:edit'
+  | 'staff:manage'
+  | 'tables:dinein_order'
+  | 'billing:print';
+
+export type StaffPermissionOverrides = Partial<Record<StaffPermission, boolean>>;
+
+export type StaffActivityAction =
+  | 'staff_created'
+  | 'role_updated'
+  | 'pin_reset'
+  | 'pin_login'
+  | 'pin_login_failed'
+  | 'pin_logout'
+  | 'staff_deactivated'
+  | 'permission_denied';
+
+export interface StaffMember {
+  id: string;
+  userId?: string | null;
+  restaurantId: string;
+  displayName: string;
+  phone: string;
+  email: string;
+  role: StaffRole;
+  pinHash: string;
+  isActive: boolean;
+  permissionOverrides: StaffPermissionOverrides;
+  failedPinAttempts: number;
+  pinLockedUntil?: string | null;
+  lastLoginAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicStaffMember {
+  id: string;
+  userId?: string | null;
+  restaurantId: string;
+  displayName: string;
+  phone: string;
+  email: string;
+  role: StaffRole;
+  isActive: boolean;
+  hasPin: boolean;
+  permissionOverrides: StaffPermissionOverrides;
+  effectivePermissions: StaffPermission[];
+  failedPinAttempts: number;
+  pinLockedUntil?: string | null;
+  isLocked: boolean;
+  lastLoginAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffActivityLog {
+  id: string;
+  restaurantId: string;
+  staffId?: string | null;
+  staffName: string;
+  staffRole: string;
+  action: StaffActivityAction | string;
+  resource: string;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface StaffShiftInfo {
+  staffId: string;
+  restaurantId: string;
+  displayName: string;
+  role: StaffRole;
+  permissions: StaffPermission[];
+  exp?: number;
+}
+
+export interface StaffSummary {
+  total: number;
+  active: number;
+  ownersAndManagers: number;
+  frontOfHouse: number;
+  kitchenCrew: number;
+  lockedCount: number;
 }
 
 export interface CustomerRecord {
@@ -708,4 +1069,47 @@ export interface CreateRestaurantInput {
   suspendedReason?: string;
   suspendedAt?: string | null;
   suspendedBy?: string;
+  kdsStations?: string[];
+  kdsWarnMinutes?: number;
+  kdsOverdueMinutes?: number;
 }
+
+export type ExpenseCategory =
+  | 'rent'
+  | 'salaries'
+  | 'utilities'
+  | 'ingredients_direct'
+  | 'packaging'
+  | 'marketing'
+  | 'maintenance'
+  | 'software'
+  | 'delivery_payout'
+  | 'misc';
+
+export type ExpensePaymentMethod = 'cash' | 'upi' | 'card' | 'bank_transfer';
+
+export interface RestaurantExpense {
+  id: string;
+  restaurantId: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  expenseDate: string;
+  paymentMethod: ExpensePaymentMethod;
+  isRecurringMonthly: boolean;
+  vendorName: string;
+  note: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PnlDateRangeKey =
+  | 'today'
+  | '7d'
+  | '30d'
+  | '90d'
+  | 'this_month'
+  | 'custom';
+
+export type MenuEngineeringQuadrant = 'star' | 'plowhorse' | 'puzzle' | 'dog';

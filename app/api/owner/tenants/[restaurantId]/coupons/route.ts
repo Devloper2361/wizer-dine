@@ -12,6 +12,7 @@ import {
   readServerSupabaseConfig,
 } from '@/src/lib/featureGuard';
 import { sanitizeText } from '@/src/lib/security';
+import { assertStaffShiftPermission } from '@/src/lib/staffRbac';
 import {
   mapCouponFromRow,
   mapCouponToInsertRow,
@@ -95,6 +96,11 @@ export async function GET(
     return featureGate.response;
   }
 
+  const shiftGuard = await assertStaffShiftPermission(req, restaurantId, 'coupons:manage', {
+    resource: 'coupons:list',
+  });
+  if (!shiftGuard.allowed) return shiftGuard.response;
+
   const supabaseConfig = readServerSupabaseConfig();
   if (!supabaseConfig) {
     const seed = createSeedData();
@@ -155,6 +161,11 @@ export async function POST(
   if (!featureGate.allowed) {
     return featureGate.response;
   }
+
+  const shiftGuard = await assertStaffShiftPermission(req, restaurantId, 'coupons:manage', {
+    resource: 'coupons:create',
+  });
+  if (!shiftGuard.allowed) return shiftGuard.response;
 
   let rawBody: unknown;
   try {

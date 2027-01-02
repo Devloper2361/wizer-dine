@@ -12,6 +12,7 @@ import {
 } from '@/src/lib/feedbackShield';
 import { mapRestaurantPatchToRow } from '@/src/lib/supabaseMappers';
 import { sanitizeText } from '@/src/lib/security';
+import { assertStaffShiftPermission } from '@/src/lib/staffRbac';
 import type { FeedbackPositiveThreshold, FeedbackShieldSettings } from '@/src/types';
 
 export async function PATCH(
@@ -31,6 +32,11 @@ export async function PATCH(
   if (!featureGate.allowed) {
     return featureGate.response;
   }
+
+  const shiftGuard = await assertStaffShiftPermission(req, restaurantId, 'settings:edit', {
+    resource: 'feedback:settings',
+  });
+  if (!shiftGuard.allowed) return shiftGuard.response;
 
   let body: Record<string, unknown>;
   try {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Users,
   Search,
@@ -19,9 +19,18 @@ import {
   AlertCircle,
   Save,
   Settings2,
+  Send,
+  Eye,
+  Tag,
+  Lock,
 } from 'lucide-react';
 import { formatINR, formatOrderDate, formatOrderTime } from '@/src/lib/billing';
-import { buildCustomersCsv } from '@/src/lib/csv';
+import {
+  aggregateTenantCrmCustomers,
+  buildCrmCustomersCsv,
+  RFM_SEGMENT_META,
+  RFM_SEGMENTS,
+} from '@/src/lib/crmEngine';
 import { countFavoritesByPhoneForRestaurant } from '@/src/lib/customerQuickReorder';
 import {
   buildWhatsAppApologyUrl,
@@ -31,20 +40,22 @@ import {
   normalizeFeedbackThreshold,
   validateGoogleReviewUrl,
 } from '@/src/lib/feedbackShield';
-import {
-  buildCustomerCrmList,
-  buildWhatsAppOfferUrl,
-  formatCouponLabel,
-} from '@/src/lib/growth';
+import { buildWhatsAppOfferUrl, formatCouponLabel } from '@/src/lib/growth';
+import { Customer360Drawer } from '@/src/components/owner/Customer360Drawer';
+import { WinbackCampaignDrawer } from '@/src/components/owner/WinbackCampaignDrawer';
 import { dataService } from '@/src/services/dataService';
 import type {
   Coupon,
+  CrmCustomerListItem,
+  CrmSummary,
+  CrmWinbackCampaign,
   CustomerFavorite,
   CustomerFeedback,
   FeedbackPositiveThreshold,
   FeedbackResolutionStatus,
   Order,
   Restaurant,
+  RfmSegment,
 } from '@/src/types';
 
 interface CrmTabProps {
@@ -55,6 +66,9 @@ interface CrmTabProps {
   customerQuickReorderEnabled?: boolean;
   customerFavorites?: CustomerFavorite[];
   feedbackShieldEnabled?: boolean;
+  crmCustomerDbEnabled?: boolean;
+  loyaltyWalletEnabled?: boolean;
+  couponsAutoDiscountsEnabled?: boolean;
   onUpdateRestaurant?: (
     patch: Partial<Omit<Restaurant, 'id' | 'createdAt'>>
   ) => Promise<void> | void;
@@ -68,9 +82,22 @@ export function CrmTab({
   customerQuickReorderEnabled = true,
   customerFavorites = [],
   feedbackShieldEnabled = true,
+  crmCustomerDbEnabled = true,
+  loyaltyWalletEnabled = true,
+  couponsAutoDiscountsEnabled = true,
   onUpdateRestaurant,
 }: CrmTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [segmentFilter, setSegmentFilter] = useState<RfmSegment | 'all'>('all');
+  const [optInFilter, setOptInFilter] = useState<'all' | 'opted_in' | 'opted_out'>('all');
+  const [serverCustomers, setServerCustomers] = useState<CrmCustomerListItem[] | null>(null);
+  const [serverSummary, setServerSummary] = useState<CrmSummary | null>(null);
+  const [campaigns, setCampaigns] = useState<CrmWinbackCampaign[]>([]);
+  const [crmError, setCrmError] = useState('');
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [selected360Phone, setSelected360Phone] = useState<string | null>(null);
+  const [winbackOpen, setWinbackOpen] = useState(false);
+
   const activeCoupons = useMemo(
     () => coupons.filter((c) => c.isActive),
     [coupons]
@@ -109,10 +136,54 @@ export function CrmTab({
   const loyaltyPct =
     restaurant.loyaltyEnabled === false ? 0 : restaurant.loyaltyPercent ?? 5;
 
-  const customers = useMemo(
-    () => buildCustomerCrmList(orders, restaurant.id, loyaltyPct),
-    [orders, restaurant.id, loyaltyPct]
+  const fallbackAggregation = useMemo(
+    () =>
+      aggregateTenantCrmCustomers({
+        restaurantId: restaurant.id,
+        orders,
+        profiles: [],
+        favorites: customerFavorites,
+        feedback,
+      }),
+    [orders, restaurant.id, customerFavorites, feedback]
   );
+
+  const loadCrmDirectory = useCallback(async () => {
+    if (!crmCustomerDbEnabled) return;
+    try {
+      const res = await dataService.fetchCrmCustomers(restaurant.id);
+      setServerCustomers(res.customers);
+      setServerSummary(res.summary);
+      setCampaigns(res.campaigns);
+      setCrmError('');
+    } catch (err) {
+      setCrmError(err instanceof Error ? err.message : 'Could not load CRM directory.');
+    }
+  }, [restaurant.id, crmCustomerDbEnabled]);
+
+  useEffect(() => {
+    if (!crmCustomerDbEnabled) return;
+    let active = true;
+    dataService
+      .fetchCrmCustomers(restaurant.id)
+      .then((res) => {
+        if (!active) return;
+        setServerCustomers(res.customers);
+        setServerSummary(res.summary);
+        setCampaigns(res.campaigns);
+        setCrmError('');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setCrmError(err instanceof Error ? err.message : 'Could not load CRM directory.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [restaurant.id, crmCustomerDbEnabled]);
+
+  const customers = serverCustomers ?? fallbackAggregation.customers;
+  const summary = serverSummary ?? fallbackAggregation.summary;
 
   const favoriteCountsByPhone = useMemo(
     () =>
@@ -124,26 +195,19 @@ export function CrmTab({
 
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return customers;
-    return customers.filter(
-      (c) =>
+    return customers.filter((c) => {
+      if (segmentFilter !== 'all' && c.segment !== segmentFilter) return false;
+      if (optInFilter === 'opted_in' && !c.whatsappOptIn) return false;
+      if (optInFilter === 'opted_out' && c.whatsappOptIn) return false;
+      if (!q) return true;
+      return (
         c.name.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q) ||
+        c.tags.some((t) => t.toLowerCase().includes(q)) ||
         c.lastOrderItems.some((item) => item.name.toLowerCase().includes(q))
-    );
-  }, [customers, searchQuery]);
-
-  const totals = useMemo(() => {
-    const totalRevenue = customers.reduce((s, c) => s + c.totalSpent, 0);
-    const totalLoyaltyBalance = customers.reduce((s, c) => s + c.loyaltyBalance, 0);
-    const repeatCustomers = customers.filter((c) => c.totalOrders >= 2).length;
-    return {
-      totalCustomers: customers.length,
-      repeatCustomers,
-      totalRevenue,
-      totalLoyaltyBalance,
-    };
-  }, [customers]);
+      );
+    });
+  }, [customers, searchQuery, segmentFilter, optInFilter]);
 
   const selectedCoupon = useMemo(
     () => activeCoupons.find((c) => c.id === selectedCouponId) || activeCoupons[0] || null,
@@ -264,15 +328,28 @@ export function CrmTab({
     }
   };
 
-  const handleExportCsv = () => {
-    const csv = buildCustomersCsv(filteredCustomers, restaurant.name);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${restaurant.slug}-customers.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    setCrmError('');
+    try {
+      const csv = crmCustomerDbEnabled
+        ? await dataService.exportCrmCustomersCsv(restaurant.id, {
+            segment: segmentFilter,
+            optIn: optInFilter,
+          })
+        : buildCrmCustomersCsv(filteredCustomers);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${restaurant.slug}-crm-customers.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setCrmError(err instanceof Error ? err.message : 'Could not export CSV.');
+    } finally {
+      setExportingCsv(false);
+    }
   };
 
   const storefrontUrl =
@@ -286,206 +363,410 @@ export function CrmTab({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-bold text-zinc-900">
-            Customers (CRM) · {restaurant.name}
+            Owned Customer CRM · {restaurant.name}
           </h2>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Track repeat diners, loyalty wallet balances ({loyaltyPct}% earn rate), and private
-            feedback scoped to <code className="font-mono text-zinc-700">{restaurant.id}</code>.
+            RFM segments, Customer 360 profiles, DPDP WhatsApp consent &amp; win-back campaigns
+            scoped to <code className="font-mono text-zinc-700">{restaurant.id}</code>.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          disabled={filteredCustomers.length === 0}
-          data-testid="export-customers-csv-button"
-          className="h-10 px-4 rounded-xl border border-zinc-200/80 bg-white text-zinc-800 text-xs font-semibold hover:bg-zinc-50 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 whitespace-nowrap self-start sm:self-auto transition-colors"
+        <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+          {crmCustomerDbEnabled && (
+            <button
+              type="button"
+              onClick={() => setWinbackOpen(true)}
+              data-testid="launch-winback-button"
+              className="h-10 px-4 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Win-Back Campaign
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleExportCsv()}
+            disabled={!crmCustomerDbEnabled || exportingCsv || filteredCustomers.length === 0}
+            data-testid="export-customers-csv-button"
+            className="h-10 px-4 rounded-xl border border-zinc-200/80 bg-white text-zinc-800 text-xs font-semibold hover:bg-zinc-50 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {exportingCsv ? 'Exporting...' : 'Export CSV'}
+          </button>
+        </div>
+      </div>
+
+      {!crmCustomerDbEnabled ? (
+        <section
+          data-testid="crm-module-paused-banner"
+          className="bg-amber-50/80 border border-amber-200 rounded-2xl p-5 flex items-start gap-3 text-amber-900"
         >
-          <Download className="w-3.5 h-3.5" />
-          Export CSV
-        </button>
-      </div>
-
-      {/* KPI Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-zinc-200/70 rounded-2xl p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
-          <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
-            <Users className="w-3.5 h-3.5" />
-            Total Customers
+          <Lock className="w-5 h-5 shrink-0 mt-0.5 text-amber-700" />
+          <div className="space-y-1 text-xs">
+            <p className="font-bold">Owned Customer CRM is paused (Soft-Disabled)</p>
+            <p className="text-amber-800/90 leading-relaxed">
+              Saved customer profiles, diner tags, notes, WhatsApp consent records, win-back
+              logs, and wallet balances are safely preserved. Guest checkout, Live Orders, and
+              Module #17 Feedback Shield below continue working normally.
+            </p>
           </div>
-          <div className="text-2xl font-bold text-zinc-900 tabular-nums mt-2">
-            {totals.totalCustomers}
-          </div>
-        </div>
-        <div className="bg-white border border-zinc-200/70 rounded-2xl p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
-          <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
-            <ShoppingBag className="w-3.5 h-3.5" />
-            Repeat Diners
-          </div>
-          <div className="text-2xl font-bold text-zinc-900 tabular-nums mt-2">
-            {totals.repeatCustomers}
-          </div>
-        </div>
-        <div className="bg-white border border-zinc-200/70 rounded-2xl p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
-          <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
-            <IndianRupee className="w-3.5 h-3.5" />
-            Customer LTV
-          </div>
-          <div className="text-2xl font-bold text-zinc-900 tabular-nums mt-2">
-            {formatINR(totals.totalRevenue)}
-          </div>
-        </div>
-        <div className="bg-white border border-zinc-200/70 rounded-2xl p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
-          <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
-            <Gift className="w-3.5 h-3.5" />
-            Active Loyalty Float
-          </div>
-          <div className="text-2xl font-bold text-zinc-900 tabular-nums mt-2">
-            {formatINR(totals.totalLoyaltyBalance)}
-          </div>
-        </div>
-      </div>
-
-      {/* Customer Directory Table */}
-      <section className="bg-white border border-zinc-200/70 rounded-2xl shadow-[0_2px_12px_rgba(0,0,0,0.04)] overflow-hidden">
-        <div className="px-5 py-4 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative w-full sm:max-w-xs">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name, phone, or dish..."
-              aria-label="Search customers"
-              className="w-full h-9 pl-10 pr-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
-            />
-          </div>
-
-          {activeCoupons.length > 0 && (
-            <div className="flex items-center gap-2 text-xs">
-              <label htmlFor="crm-offer-coupon" className="text-zinc-500 whitespace-nowrap">
-                WhatsApp Offer:
-              </label>
-              <select
-                id="crm-offer-coupon"
-                value={selectedCoupon?.id || ''}
-                onChange={(e) => setSelectedCouponId(e.target.value)}
-                className="h-9 px-3 rounded-xl border border-zinc-200/80 bg-white text-xs font-mono text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
-              >
-                {activeCoupons.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} ({formatCouponLabel(c)})
-                  </option>
-                ))}
-              </select>
+        </section>
+      ) : (
+        <>
+          {crmError && (
+            <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{crmError}</span>
             </div>
           )}
-        </div>
 
-        {filteredCustomers.length === 0 ? (
-          <div className="py-14 px-6 text-center">
-            <Users className="w-8 h-8 text-zinc-300 mx-auto mb-2.5" />
-            <p className="text-sm font-semibold text-zinc-900">
-              {customers.length === 0 ? 'No customers yet' : 'No matching customers'}
-            </p>
-            <p className="text-xs text-zinc-500 mt-1 max-w-sm mx-auto">
-              {customers.length === 0
-                ? 'Customer profiles and loyalty balances are created automatically as orders come in.'
-                : 'Try searching by a different name or phone number.'}
-            </p>
+          {/* KPI Row */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-zinc-200/70 rounded-2xl p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
+                <Users className="w-3.5 h-3.5" />
+                Total Diners
+              </div>
+              <div className="text-2xl font-bold text-zinc-900 tabular-nums mt-2">
+                {summary.totalCustomers}
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-1 tabular-nums">
+                {summary.optedInCount} opted in · {summary.optedOutCount} opted out
+              </div>
+            </div>
+            <div className="bg-white border border-zinc-200/70 rounded-2xl p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
+                <ShoppingBag className="w-3.5 h-3.5" />
+                Repeat Rate
+              </div>
+              <div className="text-2xl font-bold text-zinc-900 tabular-nums mt-2">
+                {summary.repeatCustomerRate.toFixed(0)}%
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-1 tabular-nums">
+                {summary.segmentCounts.vip} VIP diners
+              </div>
+            </div>
+            <div className="bg-white border border-zinc-200/70 rounded-2xl p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
+                <IndianRupee className="w-3.5 h-3.5" />
+                Total LTV Revenue
+              </div>
+              <div className="text-2xl font-bold text-zinc-900 tabular-nums mt-2">
+                {formatINR(summary.totalRevenue)}
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-1 tabular-nums">
+                Avg {formatINR(summary.avgCustomerLtv)} / diner
+              </div>
+            </div>
+            <div className="bg-white border border-zinc-200/70 rounded-2xl p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
+                <Gift className="w-3.5 h-3.5" />
+                Win-Back Eligible
+              </div>
+              <div className="text-2xl font-bold text-zinc-900 tabular-nums mt-2">
+                {summary.segmentCounts.at_risk + summary.segmentCounts.churned}
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-1 tabular-nums">
+                {campaigns.length} campaign{campaigns.length === 1 ? '' : 's'} logged
+              </div>
+            </div>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                  <th className="px-5 py-3">Customer</th>
-                  <th className="px-4 py-3 text-right">Orders</th>
-                  <th className="px-4 py-3 text-right">Total Spent</th>
-                  <th className="px-4 py-3 text-right">Loyalty Balance</th>
-                  <th className="px-4 py-3">Last Order</th>
-                  <th className="px-5 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100 text-xs">
-                {filteredCustomers.map((customer) => {
-                  const offerUrl = buildWhatsAppOfferUrl({
-                    customerPhone: customer.phone,
-                    customerName: customer.name,
-                    restaurantName: restaurant.name,
-                    coupon: selectedCoupon,
-                    storefrontUrl,
-                  });
-                  return (
-                    <tr
-                      key={customer.phoneKey}
-                      data-testid={`crm-customer-${customer.phoneKey}`}
-                      className="hover:bg-zinc-50/70 transition-colors"
-                    >
-                      <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-semibold text-zinc-900">{customer.name}</span>
-                          {customerQuickReorderEnabled &&
-                            (favoriteCountsByPhone[customer.phoneKey] ?? 0) > 0 && (
-                              <span
-                                data-testid={`crm-fav-count-${customer.phoneKey}`}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200/80 text-rose-700 text-[10px] font-semibold tabular-nums"
-                                title="Saved favourite dishes"
-                              >
-                                <Heart className="w-2.5 h-2.5 fill-rose-500 text-rose-500" />
-                                {favoriteCountsByPhone[customer.phoneKey]} saved
+
+          {/* RFM Segment Filter Bar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSegmentFilter('all')}
+              className={`h-8 px-3 rounded-lg border text-xs font-semibold transition-colors tabular-nums ${
+                segmentFilter === 'all'
+                  ? 'bg-zinc-900 text-white border-zinc-900'
+                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+              }`}
+            >
+              All ({summary.totalCustomers})
+            </button>
+            {RFM_SEGMENTS.map((seg) => (
+              <button
+                key={seg}
+                type="button"
+                data-testid={`crm-segment-${seg}`}
+                onClick={() => setSegmentFilter(seg)}
+                className={`h-8 px-3 rounded-lg border text-xs font-semibold transition-colors tabular-nums ${
+                  segmentFilter === seg
+                    ? 'bg-zinc-900 text-white border-zinc-900'
+                    : `${RFM_SEGMENT_META[seg].badgeClass} hover:opacity-90`
+                }`}
+              >
+                {RFM_SEGMENT_META[seg].label} ({summary.segmentCounts[seg]})
+              </button>
+            ))}
+          </div>
+
+          {/* Customer Directory Table */}
+          <section className="bg-white border border-zinc-200/70 rounded-2xl shadow-[0_2px_12px_rgba(0,0,0,0.04)] overflow-hidden">
+            <div className="px-5 py-4 border-b border-zinc-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
+                <div className="relative w-full sm:max-w-xs">
+                  <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search name, phone, tag, or dish..."
+                    aria-label="Search customers"
+                    className="w-full h-9 pl-10 pr-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                  />
+                </div>
+                <select
+                  aria-label="Filter by WhatsApp consent"
+                  value={optInFilter}
+                  onChange={(e) =>
+                    setOptInFilter(e.target.value as 'all' | 'opted_in' | 'opted_out')
+                  }
+                  className="h-9 px-3 rounded-xl border border-zinc-200/80 bg-white text-xs text-zinc-800"
+                >
+                  <option value="all">All Consent States</option>
+                  <option value="opted_in">WhatsApp Opted In</option>
+                  <option value="opted_out">Opted Out Only</option>
+                </select>
+              </div>
+
+              {activeCoupons.length > 0 && (
+                <div className="flex items-center gap-2 text-xs">
+                  <label htmlFor="crm-offer-coupon" className="text-zinc-500 whitespace-nowrap">
+                    Quick Offer:
+                  </label>
+                  <select
+                    id="crm-offer-coupon"
+                    value={selectedCoupon?.id || ''}
+                    onChange={(e) => setSelectedCouponId(e.target.value)}
+                    className="h-9 px-3 rounded-xl border border-zinc-200/80 bg-white text-xs font-mono text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                  >
+                    {activeCoupons.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} ({formatCouponLabel(c)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {filteredCustomers.length === 0 ? (
+              <div className="py-14 px-6 text-center">
+                <Users className="w-8 h-8 text-zinc-300 mx-auto mb-2.5" />
+                <p className="text-sm font-semibold text-zinc-900">
+                  {customers.length === 0 ? 'No customers yet' : 'No matching customers'}
+                </p>
+                <p className="text-xs text-zinc-500 mt-1 max-w-sm mx-auto">
+                  {customers.length === 0
+                    ? 'Customer profiles and loyalty balances are created automatically as orders come in.'
+                    : 'Try clearing your search or switching segment filters.'}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                      <th className="px-5 py-3">Customer</th>
+                      <th className="px-3 py-3">Segment</th>
+                      <th className="px-3 py-3 text-right">Orders</th>
+                      <th className="px-3 py-3 text-right">Spent</th>
+                      <th className="px-3 py-3 text-right">Wallet</th>
+                      <th className="px-3 py-3">Consent</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 text-xs">
+                    {filteredCustomers.map((customer) => {
+                      const offerUrl = buildWhatsAppOfferUrl({
+                        customerPhone: customer.phone,
+                        customerName: customer.name,
+                        restaurantName: restaurant.name,
+                        coupon: selectedCoupon,
+                        storefrontUrl,
+                      });
+                      const favCount =
+                        customer.favoriteCount ||
+                        favoriteCountsByPhone[customer.phoneKey] ||
+                        0;
+                      return (
+                        <tr
+                          key={customer.phoneKey}
+                          data-testid={`crm-customer-${customer.phoneKey}`}
+                          className="hover:bg-zinc-50/70 transition-colors"
+                        >
+                          <td className="px-5 py-3.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-zinc-900">{customer.name}</span>
+                              {customerQuickReorderEnabled && favCount > 0 && (
+                                <span
+                                  data-testid={`crm-fav-count-${customer.phoneKey}`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200/80 text-rose-700 text-[10px] font-semibold tabular-nums"
+                                  title="Saved favourite dishes"
+                                >
+                                  <Heart className="w-2.5 h-2.5 fill-rose-500 text-rose-500" />
+                                  {favCount}
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono text-[11px] text-zinc-500 tabular-nums mt-0.5">
+                              {customer.phone}
+                            </div>
+                            {customer.tags.length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {customer.tags.slice(0, 3).map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 text-[10px] font-medium"
+                                  >
+                                    <Tag className="w-2.5 h-2.5" />
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3.5 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wide ${
+                                RFM_SEGMENT_META[customer.segment].badgeClass
+                              }`}
+                            >
+                              {RFM_SEGMENT_META[customer.segment].label}
+                            </span>
+                            {customer.lastOrderDate && (
+                              <div className="text-[10px] text-zinc-400 mt-1 tabular-nums">
+                                {customer.daysSinceLastOrder}d ago
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-semibold text-zinc-900 tabular-nums">
+                            {customer.totalOrders}
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-bold text-zinc-900 tabular-nums">
+                            {formatINR(customer.totalSpent)}
+                          </td>
+                          <td className="px-3 py-3.5 text-right">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-800 font-semibold tabular-nums">
+                              {loyaltyWalletEnabled
+                                ? formatINR(customer.loyaltyBalance)
+                                : `${loyaltyPct}%`}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3.5 whitespace-nowrap">
+                            {customer.whatsappOptIn ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                                <ShieldCheck className="w-3.5 h-3.5" /> Opt-In
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500">
+                                <ShieldOff className="w-3.5 h-3.5" /> Opt-Out
                               </span>
                             )}
-                        </div>
-                        <div className="font-mono text-[11px] text-zinc-500 tabular-nums mt-0.5">
-                          {customer.phone}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-semibold text-zinc-900 tabular-nums">
-                        {customer.totalOrders}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-bold text-zinc-900 tabular-nums">
-                        {formatINR(customer.totalSpent)}
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-800 font-semibold tabular-nums">
-                          {formatINR(customer.loyaltyBalance)}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 max-w-[240px]">
-                        <div className="text-zinc-800 font-medium tabular-nums">
-                          {formatOrderDate(customer.lastOrderDate)}{' '}
-                          <span className="text-zinc-400">·</span>{' '}
-                          <span className="font-mono text-[11px] text-zinc-500">
-                            {customer.lastOrderId}
+                          </td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelected360Phone(customer.phone)}
+                                data-testid={`crm-open-360-${customer.phoneKey}`}
+                                className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-zinc-800 font-semibold inline-flex items-center gap-1 hover:bg-zinc-50 transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                360
+                              </button>
+                              {customer.whatsappOptIn && (
+                                <a
+                                  href={offerUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  data-testid={`crm-whatsapp-${customer.phoneKey}`}
+                                  className="h-8 px-2.5 rounded-lg border border-emerald-200/80 bg-emerald-50 text-emerald-800 font-semibold inline-flex items-center gap-1 hover:bg-emerald-100 transition-colors"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  Offer
+                                </a>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Recent Win-Back Campaign Logs */}
+          {campaigns.length > 0 && (
+            <section className="bg-white border border-zinc-200/70 rounded-2xl shadow-[0_2px_12px_rgba(0,0,0,0.04)] overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-zinc-100 flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-700 flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5 text-emerald-600" />
+                  Recent Win-Back Campaigns ({campaigns.length})
+                </h3>
+              </div>
+              <div className="divide-y divide-zinc-100">
+                {campaigns.slice(0, 5).map((camp) => (
+                  <div
+                    key={camp.id}
+                    className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-semibold text-zinc-900">{camp.name}</span>
+                      <span className="text-zinc-400"> · </span>
+                      <span className="text-zinc-600">
+                        {camp.targetSegment === 'all'
+                          ? 'All segments'
+                          : RFM_SEGMENT_META[camp.targetSegment].label}
+                      </span>
+                      {camp.couponCode && (
+                        <>
+                          <span className="text-zinc-400"> · </span>
+                          <span className="font-mono text-[11px] text-emerald-700 font-semibold">
+                            {camp.couponCode}
                           </span>
-                        </div>
-                        <div className="text-[11px] text-zinc-500 truncate mt-0.5">
-                          {customer.lastOrderItems
-                            .map((i) => `${i.qty}× ${i.name}`)
-                            .join(', ')}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <a
-                          href={offerUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid={`crm-whatsapp-${customer.phoneKey}`}
-                          className="h-8 px-3 rounded-lg border border-emerald-200/80 bg-emerald-50 text-emerald-800 font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-100 whitespace-nowrap transition-colors"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          Send Offer on WhatsApp
-                        </a>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                        </>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 tabular-nums">
+                      {camp.recipientCount} sent · {camp.excludedOptOutCount} opted-out skipped ·{' '}
+                      {formatOrderDate(camp.createdAt)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <Customer360Drawer
+            open={Boolean(selected360Phone)}
+            restaurantId={restaurant.id}
+            restaurantName={restaurant.name}
+            customerPhone={selected360Phone}
+            loyaltyWalletEnabled={loyaltyWalletEnabled}
+            onClose={() => setSelected360Phone(null)}
+            onProfileUpdated={() => void loadCrmDirectory()}
+          />
+
+          <WinbackCampaignDrawer
+            open={winbackOpen}
+            restaurantId={restaurant.id}
+            restaurantName={restaurant.name}
+            customers={customers}
+            coupons={coupons}
+            couponsAutoDiscountsEnabled={couponsAutoDiscountsEnabled}
+            onClose={() => setWinbackOpen(false)}
+            onCampaignCreated={(camp) => {
+              setCampaigns((prev) => [camp, ...prev]);
+              void loadCrmDirectory();
+            }}
+          />
+        </>
+      )}
 
       {/* Module #17: Private Feedback Shield & Google Review Booster */}
       <section

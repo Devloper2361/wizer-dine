@@ -2951,3 +2951,569 @@ $$;
 revoke all on function public.track_public_feedback_google_click(text, text) from public;
 grant execute on function public.track_public_feedback_google_click(text, text) to anon, authenticated;
 
+-- ============================================================================
+-- Module #18: Owned Customer CRM, RFM Profiles & Win-Back Campaigns
+-- ============================================================================
+
+create table if not exists public.customer_crm_profiles (
+  id text primary key default ('crm_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  customer_phone text not null,
+  display_name text,
+  tags text[] not null default '{}',
+  notes text not null default '',
+  whatsapp_opt_in boolean not null default false,
+  whatsapp_opt_in_at timestamptz,
+  whatsapp_opt_out_at timestamptz,
+  preferred_order_type text check (preferred_order_type in ('delivery', 'pickup', 'dine_in')),
+  last_campaign_sent_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint customer_crm_profiles_phone_chk check (customer_phone ~ '^[6-9][0-9]{9}$'),
+  constraint customer_crm_profiles_notes_len_chk check (char_length(notes) <= 1000),
+  constraint customer_crm_profiles_restaurant_phone_uq unique (restaurant_id, customer_phone)
+);
+
+create index if not exists idx_customer_crm_profiles_restaurant
+  on public.customer_crm_profiles (restaurant_id, updated_at desc);
+
+create index if not exists idx_customer_crm_profiles_opt_in
+  on public.customer_crm_profiles (restaurant_id, whatsapp_opt_in);
+
+create table if not exists public.crm_winback_campaigns (
+  id text primary key default ('camp_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  name text not null,
+  target_segment text not null check (target_segment in ('vip', 'regular', 'new', 'at_risk', 'churned', 'all')),
+  channel text not null default 'whatsapp' check (channel in ('whatsapp', 'sms')),
+  coupon_code text,
+  message_template text not null,
+  recipient_count integer not null default 0 check (recipient_count >= 0),
+  excluded_opt_out_count integer not null default 0 check (excluded_opt_out_count >= 0),
+  created_by text not null default 'owner',
+  created_at timestamptz not null default now(),
+  constraint crm_winback_campaigns_name_len_chk check (char_length(name) between 1 and 120),
+  constraint crm_winback_campaigns_template_len_chk check (char_length(message_template) between 1 and 1000)
+);
+
+create index if not exists idx_crm_winback_campaigns_restaurant
+  on public.crm_winback_campaigns (restaurant_id, created_at desc);
+
+alter table public.customer_crm_profiles enable row level security;
+alter table public.crm_winback_campaigns enable row level security;
+
+drop policy if exists "crm_profiles_staff_all" on public.customer_crm_profiles;
+create policy "crm_profiles_staff_all"
+  on public.customer_crm_profiles
+  for all
+  to authenticated
+  using (
+    exists (
+      select 1
+      from public.restaurant_staff rs
+      where rs.user_id = auth.uid()
+        and rs.restaurant_id = customer_crm_profiles.restaurant_id
+    )
+    or coalesce((auth.jwt() -> 'app_metadata' ->> 'role'), '') = 'super_admin'
+  )
+  with check (
+    exists (
+      select 1
+      from public.restaurant_staff rs
+      where rs.user_id = auth.uid()
+        and rs.restaurant_id = customer_crm_profiles.restaurant_id
+    )
+    or coalesce((auth.jwt() -> 'app_metadata' ->> 'role'), '') = 'super_admin'
+  );
+
+drop policy if exists "crm_winback_campaigns_staff_all" on public.crm_winback_campaigns;
+create policy "crm_winback_campaigns_staff_all"
+  on public.crm_winback_campaigns
+  for all
+  to authenticated
+  using (
+    exists (
+      select 1
+      from public.restaurant_staff rs
+      where rs.user_id = auth.uid()
+        and rs.restaurant_id = crm_winback_campaigns.restaurant_id
+    )
+    or coalesce((auth.jwt() -> 'app_metadata' ->> 'role'), '') = 'super_admin'
+  )
+  with check (
+    exists (
+      select 1
+      from public.restaurant_staff rs
+      where rs.user_id = auth.uid()
+        and rs.restaurant_id = crm_winback_campaigns.restaurant_id
+    )
+    or coalesce((auth.jwt() -> 'app_metadata' ->> 'role'), '') = 'super_admin'
+  );
+
+revoke all on table public.customer_crm_profiles from public, anon;
+revoke all on table public.crm_winback_campaigns from public, anon;
+grant select, insert, update, delete on table public.customer_crm_profiles to authenticated;
+grant select, insert, update, delete on table public.crm_winback_campaigns to authenticated;
+
+-- ============================================================================
+-- Module: Kitchen Display System (KDS), Live Prep Timers & Station Routing
+-- Feature flag: pos_kds_display (depends on pos_cloud_billing)
+-- ============================================================================
+
+alter table public.restaurants
+  add column if not exists kds_stations text[] not null default array['Hot Kitchen', 'Tandoor & Grill', 'Beverages & Bar', 'Packing']::text[],
+  add column if not exists kds_warn_minutes integer not null default 10,
+  add column if not exists kds_overdue_minutes integer not null default 20;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'restaurants_kds_warn_minutes_check'
+  ) then
+    alter table public.restaurants
+      add constraint restaurants_kds_warn_minutes_check
+      check (kds_warn_minutes between 1 and 60);
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint where conname = 'restaurants_kds_overdue_minutes_check'
+  ) then
+    alter table public.restaurants
+      add constraint restaurants_kds_overdue_minutes_check
+      check (kds_overdue_minutes between 2 and 120);
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint where conname = 'restaurants_kds_thresholds_order_check'
+  ) then
+    alter table public.restaurants
+      add constraint restaurants_kds_thresholds_order_check
+      check (kds_warn_minutes < kds_overdue_minutes);
+  end if;
+end $$;
+
+alter table public.menu_items
+  add column if not exists prep_station text not null default 'Hot Kitchen',
+  add column if not exists estimated_prep_minutes integer not null default 12;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'menu_items_estimated_prep_minutes_check'
+  ) then
+    alter table public.menu_items
+      add constraint menu_items_estimated_prep_minutes_check
+      check (estimated_prep_minutes between 1 and 120);
+  end if;
+end $$;
+
+alter table public.orders
+  add column if not exists kds_station_status jsonb not null default '{}'::jsonb,
+  add column if not exists kds_priority text not null default 'normal',
+  add column if not exists kitchen_started_at timestamptz,
+  add column if not exists kitchen_ready_at timestamptz,
+  add column if not exists kds_bumped_at timestamptz;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'orders_kds_priority_check'
+  ) then
+    alter table public.orders
+      add constraint orders_kds_priority_check
+      check (kds_priority in ('normal', 'rush'));
+  end if;
+end $$;
+
+create index if not exists idx_orders_kds_active
+  on public.orders (restaurant_id, status, kds_bumped_at, created_at asc);
+
+-- ============================================================================
+-- Module: Staff RBAC, Multi-Role Access & Shared-Tablet PIN Switching
+-- Feature flag: core_role_access
+-- ============================================================================
+
+alter table public.restaurant_staff
+  alter column user_id drop not null;
+
+alter table public.restaurant_staff
+  add column if not exists display_name text not null default '',
+  add column if not exists phone text not null default '',
+  add column if not exists email text not null default '',
+  add column if not exists pin_hash text not null default '',
+  add column if not exists is_active boolean not null default true,
+  add column if not exists permission_overrides jsonb not null default '{}'::jsonb,
+  add column if not exists failed_pin_attempts integer not null default 0,
+  add column if not exists pin_locked_until timestamptz,
+  add column if not exists last_login_at timestamptz,
+  add column if not exists updated_at timestamptz not null default now();
+
+do $$
+declare
+  rec record;
+begin
+  for rec in
+    select c.conname
+    from pg_constraint c
+    join pg_class t on t.oid = c.conrelid
+    join pg_namespace n on n.oid = t.relnamespace
+    where n.nspname = 'public'
+      and t.relname = 'restaurant_staff'
+      and c.contype = 'c'
+      and (
+        pg_get_constraintdef(c.oid) ilike '%role%in%'
+        or c.conname = 'staff_scope_check'
+        or c.conname = 'restaurant_staff_role_check'
+      )
+  loop
+    execute format('alter table public.restaurant_staff drop constraint if exists %I', rec.conname);
+  end loop;
+
+  alter table public.restaurant_staff
+    add constraint restaurant_staff_role_check
+    check (role in ('super_admin', 'owner', 'manager', 'cashier', 'chef', 'waiter'));
+
+  alter table public.restaurant_staff
+    add constraint staff_scope_check
+    check (
+      (role = 'super_admin' and restaurant_id is null)
+      or (role in ('owner', 'manager', 'cashier', 'chef', 'waiter') and restaurant_id is not null)
+    );
+
+  if not exists (
+    select 1 from pg_constraint where conname = 'restaurant_staff_failed_pin_attempts_check'
+  ) then
+    alter table public.restaurant_staff
+      add constraint restaurant_staff_failed_pin_attempts_check
+      check (failed_pin_attempts >= 0);
+  end if;
+end $$;
+
+create index if not exists idx_restaurant_staff_tenant_active_role
+  on public.restaurant_staff (restaurant_id, is_active, role);
+
+create table if not exists public.staff_activity_logs (
+  id text primary key default ('sal_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants (id) on delete cascade,
+  staff_id uuid references public.restaurant_staff (id) on delete set null,
+  staff_name text not null default '',
+  staff_role text not null default '',
+  action text not null,
+  resource text not null default '',
+  details jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_staff_activity_logs_restaurant_created
+  on public.staff_activity_logs (restaurant_id, created_at desc);
+
+create or replace function public.is_tenant_owner_or_manager(target_restaurant_id text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.restaurant_staff s
+    where s.user_id = auth.uid()
+      and s.restaurant_id = target_restaurant_id
+      and s.is_active = true
+      and s.role in ('owner', 'manager')
+  );
+$$;
+
+alter table public.restaurant_staff enable row level security;
+alter table public.staff_activity_logs enable row level security;
+
+revoke all on table public.restaurant_staff from public, anon;
+revoke all on table public.staff_activity_logs from public, anon;
+
+grant select, insert, update, delete on table public.restaurant_staff to authenticated;
+grant select, insert on table public.staff_activity_logs to authenticated;
+
+drop policy if exists "Tenant owners and managers view staff" on public.restaurant_staff;
+create policy "Tenant owners and managers view staff"
+  on public.restaurant_staff for select
+  to authenticated
+  using (
+    public.is_super_admin()
+    or user_id = auth.uid()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+drop policy if exists "Tenant owners manage all tenant staff" on public.restaurant_staff;
+create policy "Tenant owners manage all tenant staff"
+  on public.restaurant_staff for all
+  to authenticated
+  using (
+    public.is_super_admin()
+    or (
+      restaurant_id is not null
+      and role <> 'super_admin'
+      and public.is_restaurant_owner(restaurant_id)
+    )
+  )
+  with check (
+    public.is_super_admin()
+    or (
+      restaurant_id is not null
+      and role in ('owner', 'manager', 'cashier', 'chef', 'waiter')
+      and public.is_restaurant_owner(restaurant_id)
+    )
+  );
+
+drop policy if exists "Tenant managers manage frontline staff only" on public.restaurant_staff;
+create policy "Tenant managers manage frontline staff only"
+  on public.restaurant_staff for all
+  to authenticated
+  using (
+    restaurant_id is not null
+    and role in ('cashier', 'chef', 'waiter')
+    and public.is_tenant_owner_or_manager(restaurant_id)
+  )
+  with check (
+    restaurant_id is not null
+    and role in ('cashier', 'chef', 'waiter')
+    and public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+drop policy if exists "staff_activity_logs_select_privileged" on public.staff_activity_logs;
+create policy "staff_activity_logs_select_privileged"
+  on public.staff_activity_logs for select
+  to authenticated
+  using (
+    public.is_super_admin()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+drop policy if exists "staff_activity_logs_insert_tenant_staff" on public.staff_activity_logs;
+create policy "staff_activity_logs_insert_tenant_staff"
+  on public.staff_activity_logs for insert
+  to authenticated
+  with check (
+    public.is_super_admin()
+    or exists (
+      select 1
+      from public.restaurant_staff s
+      where s.user_id = auth.uid()
+        and s.restaurant_id = staff_activity_logs.restaurant_id
+        and s.is_active = true
+    )
+  );
+
+-- ============================================================================
+-- Module: Inventory Management, Recipe Costing (BOM) & Auto Stock Deduction
+-- Feature flag: inventory_recipes (parent: inventory_basic)
+-- ============================================================================
+
+create table if not exists public.inventory_items (
+  id text primary key,
+  restaurant_id text not null references public.restaurants (id) on delete cascade,
+  name text not null,
+  sku text not null default '',
+  category text not null check (category in ('produce', 'dairy', 'spices', 'protein', 'bakery', 'beverage', 'packaging', 'other')),
+  unit text not null check (unit in ('g', 'kg', 'ml', 'l', 'pcs')),
+  current_stock numeric(14, 3) not null default 0 check (current_stock >= 0),
+  par_level numeric(14, 3) not null default 0 check (par_level >= 0),
+  unit_cost numeric(12, 4) not null default 0 check (unit_cost >= 0),
+  supplier_name text not null default '',
+  auto_86_menu_items boolean not null default false,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.menu_item_recipes (
+  id text primary key,
+  restaurant_id text not null references public.restaurants (id) on delete cascade,
+  menu_item_id text not null references public.menu_items (id) on delete cascade,
+  inventory_item_id text not null references public.inventory_items (id) on delete restrict,
+  quantity_per_serving numeric(14, 3) not null check (quantity_per_serving > 0),
+  waste_factor_percent numeric(5, 2) not null default 0 check (waste_factor_percent >= 0 and waste_factor_percent <= 50),
+  updated_at timestamptz not null default now(),
+  unique (restaurant_id, menu_item_id, inventory_item_id)
+);
+
+create table if not exists public.inventory_transactions (
+  id text primary key,
+  restaurant_id text not null references public.restaurants (id) on delete cascade,
+  inventory_item_id text not null references public.inventory_items (id) on delete restrict,
+  order_id text references public.orders (id) on delete set null,
+  tx_type text not null check (tx_type in ('purchase_restock', 'order_deduction', 'order_cancel_restore', 'wastage', 'manual_adjustment')),
+  quantity_delta numeric(14, 3) not null,
+  stock_after numeric(14, 3) not null check (stock_after >= 0),
+  unit_cost_snapshot numeric(12, 4) not null default 0 check (unit_cost_snapshot >= 0),
+  note text not null default '',
+  actor_name text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_inventory_items_tenant_active_cat
+  on public.inventory_items (restaurant_id, is_active, category);
+
+create index if not exists idx_menu_item_recipes_tenant_dish
+  on public.menu_item_recipes (restaurant_id, menu_item_id);
+
+create index if not exists idx_inventory_transactions_tenant_ing_created
+  on public.inventory_transactions (restaurant_id, inventory_item_id, created_at desc);
+
+create index if not exists idx_inventory_transactions_order_txtype
+  on public.inventory_transactions (order_id, tx_type);
+
+alter table public.inventory_items enable row level security;
+alter table public.menu_item_recipes enable row level security;
+alter table public.inventory_transactions enable row level security;
+
+revoke all on table public.inventory_items from public, anon;
+revoke all on table public.menu_item_recipes from public, anon;
+revoke all on table public.inventory_transactions from public, anon;
+
+grant select, insert, update, delete on table public.inventory_items to authenticated;
+grant select, insert, update, delete on table public.menu_item_recipes to authenticated;
+grant select, insert on table public.inventory_transactions to authenticated;
+
+drop policy if exists "inventory_items_select_tenant_staff" on public.inventory_items;
+create policy "inventory_items_select_tenant_staff"
+  on public.inventory_items for select
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1
+      from public.restaurant_staff s
+      where s.user_id = auth.uid()
+        and s.restaurant_id = inventory_items.restaurant_id
+        and s.is_active = true
+        and s.role in ('owner', 'manager', 'chef')
+    )
+  );
+
+drop policy if exists "inventory_items_manage_owner_manager" on public.inventory_items;
+create policy "inventory_items_manage_owner_manager"
+  on public.inventory_items for all
+  to authenticated
+  using (
+    public.is_super_admin()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  )
+  with check (
+    public.is_super_admin()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+drop policy if exists "menu_item_recipes_select_tenant_staff" on public.menu_item_recipes;
+create policy "menu_item_recipes_select_tenant_staff"
+  on public.menu_item_recipes for select
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1
+      from public.restaurant_staff s
+      where s.user_id = auth.uid()
+        and s.restaurant_id = menu_item_recipes.restaurant_id
+        and s.is_active = true
+        and s.role in ('owner', 'manager', 'chef')
+    )
+  );
+
+drop policy if exists "menu_item_recipes_manage_owner_manager" on public.menu_item_recipes;
+create policy "menu_item_recipes_manage_owner_manager"
+  on public.menu_item_recipes for all
+  to authenticated
+  using (
+    public.is_super_admin()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  )
+  with check (
+    public.is_super_admin()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+drop policy if exists "inventory_transactions_select_tenant_staff" on public.inventory_transactions;
+create policy "inventory_transactions_select_tenant_staff"
+  on public.inventory_transactions for select
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1
+      from public.restaurant_staff s
+      where s.user_id = auth.uid()
+        and s.restaurant_id = inventory_transactions.restaurant_id
+        and s.is_active = true
+        and s.role in ('owner', 'manager', 'chef')
+    )
+  );
+
+drop policy if exists "inventory_transactions_insert_owner_manager" on public.inventory_transactions;
+create policy "inventory_transactions_insert_owner_manager"
+  on public.inventory_transactions for insert
+  to authenticated
+  with check (
+    public.is_super_admin()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+-- ============================================================================
+-- Module: Analytics, Expense Tracking & Profit & Loss (P&L) Dashboard
+-- ============================================================================
+
+create table if not exists public.restaurant_expenses (
+  id text primary key default ('exp_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  title text not null,
+  category text not null check (
+    category in (
+      'rent',
+      'salaries',
+      'utilities',
+      'ingredients_direct',
+      'packaging',
+      'marketing',
+      'maintenance',
+      'software',
+      'delivery_payout',
+      'misc'
+    )
+  ),
+  amount numeric(14, 2) not null check (amount > 0),
+  expense_date date not null default current_date,
+  payment_method text not null default 'bank_transfer' check (
+    payment_method in ('cash', 'upi', 'card', 'bank_transfer')
+  ),
+  is_recurring_monthly boolean not null default false,
+  vendor_name text not null default '',
+  note text not null default '',
+  created_by text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_restaurant_expenses_tenant_date
+  on public.restaurant_expenses (restaurant_id, expense_date desc);
+
+create index if not exists idx_restaurant_expenses_tenant_category
+  on public.restaurant_expenses (restaurant_id, category);
+
+alter table public.restaurant_expenses enable row level security;
+
+revoke all on table public.restaurant_expenses from public, anon;
+grant select, insert, update, delete on table public.restaurant_expenses to authenticated;
+
+drop policy if exists "restaurant_expenses_manage_owner_manager" on public.restaurant_expenses;
+create policy "restaurant_expenses_manage_owner_manager"
+  on public.restaurant_expenses for all
+  to authenticated
+  using (
+    public.is_super_admin()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  )
+  with check (
+    public.is_super_admin()
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+

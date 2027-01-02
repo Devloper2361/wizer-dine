@@ -639,6 +639,68 @@ export function PlatformApp({
     ).effective;
   }, [data, activeRestaurant]);
 
+  const activeCrmCustomerDbEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'crm_customer_db',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const kdsFeatureState = useMemo(() => {
+    if (!data || !activeRestaurant) {
+      return { effective: true, blockedByPos: false };
+    }
+    const resolved = resolveEffectiveFeature(
+      'pos_kds_display',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    );
+    return {
+      effective: resolved.effective,
+      blockedByPos: Boolean(resolved.blockedBy?.includes('pos_cloud_billing')),
+    };
+  }, [data, activeRestaurant]);
+  const activeKdsEnabled = kdsFeatureState.effective;
+  const activeKdsBlockedByPos = kdsFeatureState.blockedByPos;
+
+  const activeStaffRbacEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'core_role_access',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activeInventoryEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'inventory_recipes',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activeAnalyticsEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'inv_analytics_dashboard',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
+  const activeAnalyticsExportEnabled = useMemo(() => {
+    if (!data || !activeRestaurant) return true;
+    return resolveEffectiveFeature(
+      'inv_gst_csv_export',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    ).effective;
+  }, [data, activeRestaurant]);
+
   if (loadError) {
     return (
       <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center p-6">
@@ -929,6 +991,137 @@ export function PlatformApp({
           : `Payment status updated for ${orderId}.`
       );
     }, 'Failed to update payment status.');
+  };
+
+  const handleKdsAction = async (
+    orderId: string,
+    payload: import('@/src/lib/kdsEngine').KdsActionPayload
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRestaurant) return { ok: false, error: 'No active restaurant.' };
+    if (!activeKdsEnabled) {
+      return { ok: false, error: 'Kitchen Display System is currently disabled.' };
+    }
+    if (isCloud) {
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (session?.access_token) {
+          headers.Authorization = `Bearer ${session.access_token}`;
+        }
+        const res = await fetch(
+          `/api/owner/tenants/${encodeURIComponent(activeRestaurant.id)}/kds/tickets/${encodeURIComponent(orderId)}`,
+          {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify(payload),
+          }
+        );
+        const body = (await res.json().catch(() => ({}))) as {
+          order?: Order;
+          error?: string;
+        };
+        if (!res.ok || !body.order) {
+          return { ok: false, error: body.error || 'Could not update kitchen ticket.' };
+        }
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                orders: prev.orders.map((o) =>
+                  o.id === orderId && o.restaurantId === activeRestaurant.id
+                    ? body.order!
+                    : o
+                ),
+              }
+            : prev
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Network error updating ticket.',
+        };
+      }
+    }
+
+    const result = dataService.updateOrderKds(
+      data,
+      activeRestaurant.id,
+      orderId,
+      payload,
+      { trackingEnabled: activeOrderLiveTrackingEnabled }
+    );
+    if (result.error) {
+      return { ok: false, error: result.error };
+    }
+    setData(result.data);
+    return { ok: true };
+  };
+
+  const handleSaveKdsSettings = async (next: {
+    stations: string[];
+    warnMinutes: number;
+    overdueMinutes: number;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRestaurant) return { ok: false, error: 'No active restaurant.' };
+    if (!activeKdsEnabled) {
+      return { ok: false, error: 'Kitchen Display System is currently disabled.' };
+    }
+    if (isCloud) {
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (session?.access_token) {
+          headers.Authorization = `Bearer ${session.access_token}`;
+        }
+        const res = await fetch(
+          `/api/owner/tenants/${encodeURIComponent(activeRestaurant.id)}/kds-settings`,
+          {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify(next),
+          }
+        );
+        const body = (await res.json().catch(() => ({}))) as {
+          stations?: string[];
+          warnMinutes?: number;
+          overdueMinutes?: number;
+          error?: string;
+        };
+        if (!res.ok) {
+          return { ok: false, error: body.error || 'Could not save KDS settings.' };
+        }
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                restaurants: prev.restaurants.map((r) =>
+                  r.id === activeRestaurant.id
+                    ? {
+                        ...r,
+                        kdsStations: body.stations ?? next.stations,
+                        kdsWarnMinutes: body.warnMinutes ?? next.warnMinutes,
+                        kdsOverdueMinutes: body.overdueMinutes ?? next.overdueMinutes,
+                      }
+                    : r
+                ),
+              }
+            : prev
+        );
+        showToast('KDS stations & SLA timers saved.');
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Network error saving KDS settings.',
+        };
+      }
+    }
+
+    handleUpdateRestaurant(activeRestaurant.id, {
+      kdsStations: next.stations,
+      kdsWarnMinutes: next.warnMinutes,
+      kdsOverdueMinutes: next.overdueMinutes,
+    });
+    return { ok: true };
   };
 
   const handlePayOrderSplit = async (
@@ -1222,6 +1415,7 @@ export function PlatformApp({
     loyaltyRedeemed?: number;
     isScheduled?: boolean;
     scheduledFor?: string;
+    whatsappOptIn?: boolean;
   }): Promise<Order> => {
     if (!activeRestaurant) {
       throw new Error('No active restaurant selected');
@@ -1407,6 +1601,16 @@ export function PlatformApp({
                   customerReferrals={scopedCustomerReferrals}
                   couponsAutoDiscountsEnabled={activeCouponsAutoDiscountsEnabled}
                   feedbackShieldEnabled={activeFeedbackShieldEnabled}
+                  crmCustomerDbEnabled={activeCrmCustomerDbEnabled}
+                  kdsEnabled={activeKdsEnabled}
+                  kdsBlockedByPos={activeKdsBlockedByPos}
+                  staffRbacEnabled={activeStaffRbacEnabled}
+                  inventoryEnabled={activeInventoryEnabled}
+                  analyticsEnabled={activeAnalyticsEnabled}
+                  analyticsExportEnabled={activeAnalyticsExportEnabled}
+                  authToken={session?.access_token ?? null}
+                  onKdsAction={handleKdsAction}
+                  onSaveKdsSettings={handleSaveKdsSettings}
                   soundEnabled={soundEnabled}
                   onToggleSound={() => setSoundEnabled((prev) => !prev)}
                   onUploadAsset={isCloud ? handleUploadAsset : undefined}
@@ -1469,6 +1673,7 @@ export function PlatformApp({
                 loyaltyWalletEnabled={activeLoyaltyWalletEnabled}
                 couponsAutoDiscountsEnabled={activeCouponsAutoDiscountsEnabled}
                 feedbackShieldEnabled={activeFeedbackShieldEnabled}
+                crmCustomerDbEnabled={activeCrmCustomerDbEnabled}
                 initialTableToken={
                   initialSlug && activeRestaurant.slug === initialSlug
                     ? initialTableToken

@@ -1,4 +1,5 @@
 import { generatePickupSlots } from '@/src/lib/pickupSlots';
+import { DEMO_STAFF_PIN_HASHES } from '@/src/lib/staffRbacShared';
 import type {
   Allergen,
   DietaryTag,
@@ -4117,7 +4118,7 @@ export function createSeedData(): PlatformData {
   ]
   };
 
-  return {
+  const baseSeed: PlatformData = {
     ...baseData,
     menuItems: [
       ...baseData.menuItems.map((item) => {
@@ -4540,6 +4541,340 @@ export function createSeedData(): PlatformData {
         publicBillToken: 'f6a7b8c9d0e1f2a3b4c5d6e7f8093012',
         createdAt: minsAgo(60 * 24 * 6),
       },
+      // Module #18: RFM Demo Orders — Spice Route Kitchen (all 5 segments: vip, regular, new, at_risk, churned)
+      {
+        id: 'ORD-1901',
+        restaurantId: 'rest_spice_route',
+        orderType: 'delivery',
+        customerName: 'Ananya Sharma',
+        customerPhone: '9876500001',
+        deliveryAddress: '42, Palm Grove Residency, Indiranagar, Bengaluru',
+        items: [
+          { menuItemId: 'item_sr_paneer_tikka', name: 'Paneer Tikka', price: 320, qty: 4, isVeg: true },
+          { menuItemId: 'item_sr_paneer_bm', name: 'Paneer Butter Masala', price: 360, qty: 4, isVeg: true },
+          { menuItemId: 'item_sr_garlic_naan', name: 'Garlic Naan', price: 80, qty: 6, isVeg: true },
+        ],
+        subtotal: 3200,
+        deliveryFee: 0,
+        packagingFee: 40,
+        gstAmount: 162,
+        grandTotal: 3402,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18a1b2c3d4e5f60718293a4b5c6d7e01',
+        createdAt: minsAgo(60 * 24 * 2),
+      },
+      {
+        id: 'ORD-1902',
+        restaurantId: 'rest_spice_route',
+        orderType: 'delivery',
+        customerName: 'Priya Nair',
+        customerPhone: '9876501103',
+        deliveryAddress: '18, 12th Main, HAL 2nd Stage, Bengaluru',
+        items: [
+          { menuItemId: 'item_sr_paneer_tikka', name: 'Paneer Tikka', price: 320, qty: 1, isVeg: true },
+          { menuItemId: 'item_sr_mango_lassi', name: 'Mango Lassi', price: 140, qty: 1, isVeg: true },
+        ],
+        subtotal: 460,
+        deliveryFee: 40,
+        packagingFee: 25,
+        gstAmount: 26.25,
+        grandTotal: 551.25,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18a1b2c3d4e5f60718293a4b5c6d7e02',
+        createdAt: minsAgo(60 * 24 * 3),
+      },
+      {
+        id: 'ORD-1903',
+        restaurantId: 'rest_spice_route',
+        orderType: 'delivery',
+        customerName: 'Karthik Iyer',
+        customerPhone: '9876501104',
+        deliveryAddress: '7, Domlur Layout, Bengaluru',
+        items: [
+          { menuItemId: 'item_sr_paneer_bm', name: 'Paneer Butter Masala', price: 360, qty: 2, isVeg: true },
+        ],
+        subtotal: 720,
+        deliveryFee: 40,
+        packagingFee: 30,
+        gstAmount: 39.5,
+        grandTotal: 829.5,
+        status: 'delivered',
+        paymentMethod: 'counter_cash',
+        paymentStatus: 'paid',
+        publicBillToken: '18a1b2c3d4e5f60718293a4b5c6d7e03',
+        createdAt: minsAgo(60 * 24 * 42),
+      },
+      {
+        id: 'ORD-1904',
+        restaurantId: 'rest_spice_route',
+        orderType: 'delivery',
+        customerName: 'Meera Krishnan',
+        customerPhone: '9876501105',
+        deliveryAddress: '91, Koramangala 4th Block, Bengaluru',
+        items: [
+          { menuItemId: 'item_sr_paneer_tikka', name: 'Paneer Tikka', price: 320, qty: 2, isVeg: true },
+        ],
+        subtotal: 640,
+        deliveryFee: 40,
+        packagingFee: 25,
+        gstAmount: 35.25,
+        grandTotal: 740.25,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18a1b2c3d4e5f60718293a4b5c6d7e04',
+        createdAt: minsAgo(60 * 24 * 75),
+      },
+      {
+        id: 'ORD-1905',
+        restaurantId: 'rest_spice_route',
+        orderType: 'pickup',
+        customerName: 'Vikram Menon',
+        customerPhone: '9876501102',
+        deliveryAddress: 'Takeaway Counter',
+        items: [
+          { menuItemId: 'item_sr_paneer_bm', name: 'Paneer Butter Masala', price: 360, qty: 2, isVeg: true },
+          { menuItemId: 'item_sr_garlic_naan', name: 'Garlic Naan', price: 80, qty: 2, isVeg: true },
+        ],
+        subtotal: 880,
+        deliveryFee: 0,
+        packagingFee: 20,
+        gstAmount: 45,
+        grandTotal: 945,
+        status: 'delivered',
+        paymentMethod: 'counter_cash',
+        paymentStatus: 'paid',
+        publicBillToken: '18a1b2c3d4e5f60718293a4b5c6d7e05',
+        createdAt: minsAgo(60 * 24 * 18),
+      },
+      // Module #18: RFM Demo Orders — Brew & Crumb Café
+      {
+        id: 'ORD-2901',
+        restaurantId: 'rest_brew_crumb',
+        orderType: 'pickup',
+        customerName: 'Ananya Sharma',
+        customerPhone: '9876500001',
+        deliveryAddress: 'Takeaway Counter',
+        items: [
+          { menuItemId: 'item_bc_cappuccino', name: 'Artisan Cappuccino', price: 240, qty: 6, isVeg: true },
+          { menuItemId: 'item_bc_croissant', name: 'Butter Croissant', price: 220, qty: 6, isVeg: true },
+          { menuItemId: 'item_bc_biscoff_cheesecake', name: 'Biscoff Cheesecake', price: 340, qty: 2, isVeg: true },
+        ],
+        subtotal: 3440,
+        deliveryFee: 0,
+        packagingFee: 30,
+        gstAmount: 173.5,
+        grandTotal: 3643.5,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18b1b2c3d4e5f60718293a4b5c6d7e01',
+        createdAt: minsAgo(60 * 24 * 2),
+      },
+      {
+        id: 'ORD-2902',
+        restaurantId: 'rest_brew_crumb',
+        orderType: 'dine_in',
+        tableNumber: 'T2',
+        customerName: 'Kavya Deshmukh',
+        customerPhone: '9876502103',
+        deliveryAddress: 'Table T2',
+        items: [
+          { menuItemId: 'item_bc_biscoff_cheesecake', name: 'Biscoff Cheesecake', price: 340, qty: 1, isVeg: true },
+          { menuItemId: 'item_bc_cappuccino', name: 'Artisan Cappuccino', price: 240, qty: 1, isVeg: true },
+        ],
+        subtotal: 580,
+        deliveryFee: 0,
+        packagingFee: 0,
+        gstAmount: 29,
+        grandTotal: 609,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18b1b2c3d4e5f60718293a4b5c6d7e02',
+        createdAt: minsAgo(60 * 24 * 4),
+      },
+      {
+        id: 'ORD-2903',
+        restaurantId: 'rest_brew_crumb',
+        orderType: 'delivery',
+        customerName: 'Arjun Kulkarni',
+        customerPhone: '9876502104',
+        deliveryAddress: 'Bandra West, Mumbai',
+        items: [
+          { menuItemId: 'item_bc_cold_coffee', name: 'Classic Cold Coffee', price: 260, qty: 2, isVeg: true },
+        ],
+        subtotal: 520,
+        deliveryFee: 40,
+        packagingFee: 20,
+        gstAmount: 29,
+        grandTotal: 609,
+        status: 'delivered',
+        paymentMethod: 'card',
+        paymentStatus: 'paid',
+        publicBillToken: '18b1b2c3d4e5f60718293a4b5c6d7e03',
+        createdAt: minsAgo(60 * 24 * 40),
+      },
+      {
+        id: 'ORD-2904',
+        restaurantId: 'rest_brew_crumb',
+        orderType: 'pickup',
+        customerName: 'Siddharth Rao',
+        customerPhone: '9876502102',
+        deliveryAddress: 'Takeaway Counter',
+        items: [
+          { menuItemId: 'item_bc_cappuccino', name: 'Artisan Cappuccino', price: 240, qty: 2, isVeg: true },
+          { menuItemId: 'item_bc_croissant', name: 'Butter Croissant', price: 220, qty: 1, isVeg: true },
+        ],
+        subtotal: 700,
+        deliveryFee: 0,
+        packagingFee: 20,
+        gstAmount: 36,
+        grandTotal: 756,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18b1b2c3d4e5f60718293a4b5c6d7e04',
+        createdAt: minsAgo(60 * 24 * 18),
+      },
+      {
+        id: 'ORD-2905',
+        restaurantId: 'rest_brew_crumb',
+        orderType: 'delivery',
+        customerName: 'Neha Joshi',
+        customerPhone: '9876502105',
+        deliveryAddress: 'Khar West, Mumbai',
+        items: [
+          { menuItemId: 'item_bc_croissant', name: 'Butter Croissant', price: 220, qty: 2, isVeg: true },
+          { menuItemId: 'item_bc_cold_coffee', name: 'Classic Cold Coffee', price: 260, qty: 1, isVeg: true },
+        ],
+        subtotal: 700,
+        deliveryFee: 40,
+        packagingFee: 25,
+        gstAmount: 38.25,
+        grandTotal: 803.25,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18b1b2c3d4e5f60718293a4b5c6d7e05',
+        createdAt: minsAgo(60 * 24 * 78),
+      },
+      // Module #18: RFM Demo Orders — Nizam's Royal Biryani
+      {
+        id: 'ORD-3901',
+        restaurantId: 'rest_nizams_biryani',
+        orderType: 'delivery',
+        customerName: 'Ananya Sharma',
+        customerPhone: '9876500001',
+        deliveryAddress: 'Plot 88, Banjara Hills, Hyderabad',
+        items: [
+          { menuItemId: 'item_nb_chicken_dum', name: 'Hyderabadi Chicken Dum Biryani', price: 380, qty: 6, isVeg: false },
+          { menuItemId: 'item_nb_salan', name: 'Mirchi ka Salan', price: 110, qty: 4, isVeg: true },
+          { menuItemId: 'item_nb_shahi_tukda', name: 'Shahi Tukda', price: 149, qty: 4, isVeg: true },
+        ],
+        subtotal: 3316,
+        deliveryFee: 0,
+        packagingFee: 50,
+        gstAmount: 168.3,
+        grandTotal: 3534.3,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18c1b2c3d4e5f60718293a4b5c6d7e01',
+        createdAt: minsAgo(60 * 24 * 2),
+      },
+      {
+        id: 'ORD-3902',
+        restaurantId: 'rest_nizams_biryani',
+        orderType: 'dine_in',
+        tableNumber: 'T4',
+        customerName: 'Sana Mirza',
+        customerPhone: '9876503103',
+        deliveryAddress: 'Table T4',
+        items: [
+          { menuItemId: 'item_nb_chicken_dum', name: 'Hyderabadi Chicken Dum Biryani', price: 380, qty: 1, isVeg: false },
+          { menuItemId: 'item_nb_shahi_tukda', name: 'Shahi Tukda', price: 149, qty: 1, isVeg: true },
+        ],
+        subtotal: 529,
+        deliveryFee: 0,
+        packagingFee: 0,
+        gstAmount: 26.45,
+        grandTotal: 555.45,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18c1b2c3d4e5f60718293a4b5c6d7e02',
+        createdAt: minsAgo(60 * 24 * 5),
+      },
+      {
+        id: 'ORD-3903',
+        restaurantId: 'rest_nizams_biryani',
+        orderType: 'pickup',
+        customerName: 'Rajesh Reddy',
+        customerPhone: '9876503104',
+        deliveryAddress: 'Takeaway Counter',
+        items: [
+          { menuItemId: 'item_nb_chicken_dum', name: 'Hyderabadi Chicken Dum Biryani', price: 380, qty: 2, isVeg: false },
+          { menuItemId: 'item_nb_salan', name: 'Mirchi ka Salan', price: 110, qty: 1, isVeg: true },
+        ],
+        subtotal: 870,
+        deliveryFee: 0,
+        packagingFee: 30,
+        gstAmount: 45,
+        grandTotal: 945,
+        status: 'delivered',
+        paymentMethod: 'counter_cash',
+        paymentStatus: 'paid',
+        publicBillToken: '18c1b2c3d4e5f60718293a4b5c6d7e03',
+        createdAt: minsAgo(60 * 24 * 44),
+      },
+      {
+        id: 'ORD-3904',
+        restaurantId: 'rest_nizams_biryani',
+        orderType: 'delivery',
+        customerName: 'Deepika Naidu',
+        customerPhone: '9876503105',
+        deliveryAddress: 'Jubilee Hills, Hyderabad',
+        items: [
+          { menuItemId: 'item_nb_chicken_dum', name: 'Hyderabadi Chicken Dum Biryani', price: 380, qty: 2, isVeg: false },
+        ],
+        subtotal: 760,
+        deliveryFee: 40,
+        packagingFee: 30,
+        gstAmount: 41.5,
+        grandTotal: 871.5,
+        status: 'delivered',
+        paymentMethod: 'upi_qr',
+        paymentStatus: 'paid',
+        publicBillToken: '18c1b2c3d4e5f60718293a4b5c6d7e04',
+        createdAt: minsAgo(60 * 24 * 82),
+      },
+      {
+        id: 'ORD-3905',
+        restaurantId: 'rest_nizams_biryani',
+        orderType: 'delivery',
+        customerName: 'Farhan Siddiqui',
+        customerPhone: '9876503102',
+        deliveryAddress: 'Gachibowli, Hyderabad',
+        items: [
+          { menuItemId: 'item_nb_chicken_dum', name: 'Hyderabadi Chicken Dum Biryani', price: 380, qty: 2, isVeg: false },
+          { menuItemId: 'item_nb_salan', name: 'Mirchi ka Salan', price: 110, qty: 1, isVeg: true },
+        ],
+        subtotal: 870,
+        deliveryFee: 40,
+        packagingFee: 30,
+        gstAmount: 47,
+        grandTotal: 987,
+        status: 'delivered',
+        paymentMethod: 'counter_cash',
+        paymentStatus: 'paid',
+        publicBillToken: '18c1b2c3d4e5f60718293a4b5c6d7e05',
+        createdAt: minsAgo(60 * 24 * 19),
+      },
       ...baseData.orders,
     ],
     orderPaymentSplits: [
@@ -4723,5 +5058,347 @@ export function createSeedData(): PlatformData {
       { id: 'ref_bc_1', restaurantId: 'rest_brew_crumb', referralCode: 'BREWC-0001', referrerPhone: '9876500001', refereePhone: '9876509201', orderId: null, referrerCredit: 50, refereeCredit: 50, createdAt: minsAgo(60 * 24 * 2) },
       { id: 'ref_nb_1', restaurantId: 'rest_nizams_biryani', referralCode: 'NIZAM-0001', referrerPhone: '9876500001', refereePhone: '9876509301', orderId: null, referrerCredit: 50, refereeCredit: 50, createdAt: minsAgo(60 * 24 * 1) },
     ],
+    customerCrmProfiles: [
+      { id: 'crm_sr_1', restaurantId: 'rest_spice_route', customerPhone: '9876500001', displayName: 'Ananya Sharma', tags: ['VIP Diner', 'Spice Lover'], notes: 'Prefers extra mint chutney with starters.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 14), whatsappOptOutAt: null, preferredOrderType: 'delivery', lastCampaignSentAt: minsAgo(60 * 24 * 5), createdAt: minsAgo(60 * 24 * 25), updatedAt: minsAgo(60 * 24 * 2) },
+      { id: 'crm_sr_2', restaurantId: 'rest_spice_route', customerPhone: '9876501102', displayName: 'Vikram Menon', tags: ['Weekend Regular'], notes: 'Usually orders dinner around 8 PM.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 20), whatsappOptOutAt: null, preferredOrderType: 'pickup', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 22), updatedAt: minsAgo(60 * 24 * 18) },
+      { id: 'crm_sr_3', restaurantId: 'rest_spice_route', customerPhone: '9876501103', displayName: 'Priya Nair', tags: ['First Order'], notes: 'Discovered via Instagram reel.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 3), whatsappOptOutAt: null, preferredOrderType: 'delivery', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 3), updatedAt: minsAgo(60 * 24 * 3) },
+      { id: 'crm_sr_4', restaurantId: 'rest_spice_route', customerPhone: '9876501104', displayName: 'Karthik Iyer', tags: ['Veg Only'], notes: 'Likes mild spice level.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 45), whatsappOptOutAt: null, preferredOrderType: 'delivery', lastCampaignSentAt: minsAgo(60 * 24 * 7), createdAt: minsAgo(60 * 24 * 45), updatedAt: minsAgo(60 * 24 * 7) },
+      { id: 'crm_sr_5', restaurantId: 'rest_spice_route', customerPhone: '9876501105', displayName: 'Meera Krishnan', tags: ['Win-Back Candidate'], notes: 'Asked for corporate lunch invoice once.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 80), whatsappOptOutAt: null, preferredOrderType: 'delivery', lastCampaignSentAt: minsAgo(60 * 24 * 14), createdAt: minsAgo(60 * 24 * 80), updatedAt: minsAgo(60 * 24 * 14) },
+      { id: 'crm_sr_6', restaurantId: 'rest_spice_route', customerPhone: '9876501106', displayName: 'Rohan Verma', tags: ['Opted Out'], notes: 'Do not send promotional WhatsApp messages.', whatsappOptIn: false, whatsappOptInAt: null, whatsappOptOutAt: minsAgo(60 * 24 * 10), preferredOrderType: 'pickup', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 35), updatedAt: minsAgo(60 * 24 * 10) },
+      { id: 'crm_bc_1', restaurantId: 'rest_brew_crumb', customerPhone: '9876500001', displayName: 'Ananya Sharma', tags: ['Coffee Club', 'VIP'], notes: 'Oat milk cappuccino regular.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 12), whatsappOptOutAt: null, preferredOrderType: 'pickup', lastCampaignSentAt: minsAgo(60 * 24 * 6), createdAt: minsAgo(60 * 24 * 24), updatedAt: minsAgo(60 * 24 * 2) },
+      { id: 'crm_bc_2', restaurantId: 'rest_brew_crumb', customerPhone: '9876502102', displayName: 'Siddharth Rao', tags: ['Morning Regular'], notes: 'Orders croissant combo before 10 AM.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 20), whatsappOptOutAt: null, preferredOrderType: 'pickup', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 21), updatedAt: minsAgo(60 * 24 * 18) },
+      { id: 'crm_bc_3', restaurantId: 'rest_brew_crumb', customerPhone: '9876502103', displayName: 'Kavya Deshmukh', tags: ['New Guest'], notes: 'Tried Biscoff cheesecake on first visit.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 4), whatsappOptOutAt: null, preferredOrderType: 'dine_in', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 4), updatedAt: minsAgo(60 * 24 * 4) },
+      { id: 'crm_bc_4', restaurantId: 'rest_brew_crumb', customerPhone: '9876502104', displayName: 'Arjun Kulkarni', tags: ['Cold Coffee Fan'], notes: 'Last ordered over a month ago.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 42), whatsappOptOutAt: null, preferredOrderType: 'delivery', lastCampaignSentAt: minsAgo(60 * 24 * 8), createdAt: minsAgo(60 * 24 * 42), updatedAt: minsAgo(60 * 24 * 8) },
+      { id: 'crm_bc_5', restaurantId: 'rest_brew_crumb', customerPhone: '9876502105', displayName: 'Neha Joshi', tags: ['Dormant'], notes: 'Previously ordered weekend brunch boxes.', whatsappOptIn: false, whatsappOptInAt: null, whatsappOptOutAt: minsAgo(60 * 24 * 20), preferredOrderType: 'delivery', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 82), updatedAt: minsAgo(60 * 24 * 20) },
+      { id: 'crm_nb_1', restaurantId: 'rest_nizams_biryani', customerPhone: '9876500001', displayName: 'Ananya Sharma', tags: ['Biryani Royal', 'VIP'], notes: 'Always requests extra mirchi ka salan.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 15), whatsappOptOutAt: null, preferredOrderType: 'delivery', lastCampaignSentAt: minsAgo(60 * 24 * 4), createdAt: minsAgo(60 * 24 * 26), updatedAt: minsAgo(60 * 24 * 2) },
+      { id: 'crm_nb_2', restaurantId: 'rest_nizams_biryani', customerPhone: '9876503102', displayName: 'Farhan Siddiqui', tags: ['Family Pack'], notes: 'Orders weekend handis for 4.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 21), whatsappOptOutAt: null, preferredOrderType: 'delivery', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 21), updatedAt: minsAgo(60 * 24 * 19) },
+      { id: 'crm_nb_3', restaurantId: 'rest_nizams_biryani', customerPhone: '9876503103', displayName: 'Sana Mirza', tags: ['New Diner'], notes: 'First order via QR table menu.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 5), whatsappOptOutAt: null, preferredOrderType: 'dine_in', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 5), updatedAt: minsAgo(60 * 24 * 5) },
+      { id: 'crm_nb_4', restaurantId: 'rest_nizams_biryani', customerPhone: '9876503104', displayName: 'Rajesh Reddy', tags: ['Spicy Fan'], notes: 'Likes double masala dum biryani.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 46), whatsappOptOutAt: null, preferredOrderType: 'pickup', lastCampaignSentAt: minsAgo(60 * 24 * 9), createdAt: minsAgo(60 * 24 * 46), updatedAt: minsAgo(60 * 24 * 9) },
+      { id: 'crm_nb_5', restaurantId: 'rest_nizams_biryani', customerPhone: '9876503105', displayName: 'Deepika Naidu', tags: ['Win-Back Candidate'], notes: 'No orders in 80+ days.', whatsappOptIn: true, whatsappOptInAt: minsAgo(60 * 24 * 85), whatsappOptOutAt: null, preferredOrderType: 'delivery', lastCampaignSentAt: null, createdAt: minsAgo(60 * 24 * 85), updatedAt: minsAgo(60 * 24 * 85) },
+    ],
+    crmWinbackCampaigns: [
+      { id: 'camp_sr_1', restaurantId: 'rest_spice_route', name: 'We Miss You Comeback', targetSegment: 'at_risk', channel: 'whatsapp', couponCode: 'SPICE15', messageTemplate: 'Hi {name}, it has been a while since your last Spice Route meal! Use code {coupon} for a treat on your next direct order.', recipientCount: 1, excludedOptOutCount: 1, createdBy: 'owner', createdAt: minsAgo(60 * 24 * 7) },
+      { id: 'camp_bc_1', restaurantId: 'rest_brew_crumb', name: 'Fresh Roast Return Offer', targetSegment: 'at_risk', channel: 'whatsapp', couponCode: null, messageTemplate: 'Hi {name}, fresh single-origin espresso is pouring at Brew & Crumb Café. Drop by for a warm cappuccino!', recipientCount: 1, excludedOptOutCount: 1, createdBy: 'owner', createdAt: minsAgo(60 * 24 * 8) },
+      { id: 'camp_nb_1', restaurantId: 'rest_nizams_biryani', name: 'Weekend Dum Biryani Recall', targetSegment: 'at_risk', channel: 'whatsapp', couponCode: null, messageTemplate: 'Hi {name}, craving authentic Hyderabadi dum biryani at Nizam\'s Royal Biryani? Order direct for hot delivery.', recipientCount: 1, excludedOptOutCount: 0, createdBy: 'owner', createdAt: minsAgo(60 * 24 * 9) },
+    ],
+  };
+  return enrichSeedWithExpenses(
+    enrichSeedWithInventory(enrichSeedWithStaffRbac(enrichSeedWithKds(baseSeed)))
+  );
+}
+
+const SEED_KDS_STATIONS: Record<string, { stations: string[]; warn: number; overdue: number }> = {
+  rest_spice_route: {
+    stations: ['Hot Kitchen', 'Tandoor & Grill', 'Beverages & Bar', 'Packing'],
+    warn: 10,
+    overdue: 20,
+  },
+  rest_brew_crumb: {
+    stations: ['Espresso Bar', 'Bakery & Desserts', 'Cold Kitchen', 'Packing'],
+    warn: 8,
+    overdue: 16,
+  },
+  rest_nizams_biryani: {
+    stations: ['Dum Handi', 'Grill & Starters', 'Beverages & Sweets', 'Packing'],
+    warn: 10,
+    overdue: 20,
+  },
+};
+
+function inferSeedPrepStation(restaurantId: string, name: string): { station: string; mins: number } {
+  const n = name.toLowerCase();
+  if (restaurantId === 'rest_brew_crumb') {
+    if (/(coffee|espresso|latte|cappuccino|mocha|americano|matcha|chai|tea|shake|frappe)/.test(n)) {
+      return { station: 'Espresso Bar', mins: 5 };
+    }
+    if (/(cake|croissant|muffin|pastry|brownie|cookie|tart|tiramisu|waffle|pancake)/.test(n)) {
+      return { station: 'Bakery & Desserts', mins: 8 };
+    }
+    if (/(salad|sandwich|toast|bowl|smoothie|wrap|sub)/.test(n)) {
+      return { station: 'Cold Kitchen', mins: 10 };
+    }
+    return { station: 'Packing', mins: 4 };
+  }
+  if (restaurantId === 'rest_nizams_biryani') {
+    if (/(biryani|handi|pulao|haleem|nihari|curry|korma|salan)/.test(n)) {
+      return { station: 'Dum Handi', mins: 18 };
+    }
+    if (/(kebab|tikka|tandoor|65|wings|apollo|seekh|starter|roast)/.test(n)) {
+      return { station: 'Grill & Starters', mins: 14 };
+    }
+    if (/(lassi|soda|lime|chaas|drink|juice|meetha|khubani|gulab|kheer|dessert|phirni)/.test(n)) {
+      return { station: 'Beverages & Sweets', mins: 6 };
+    }
+    return { station: 'Packing', mins: 5 };
+  }
+  if (/(tandoor|tikka|kebab|naan|roti|kulcha|paratha|seekh|malai chaap|paneer)/.test(n)) {
+    return { station: 'Tandoor & Grill', mins: 14 };
+  }
+  if (/(lassi|chaas|mojito|soda|juice|chai|coffee|drink|gulab|rasmalai|kulfi|dessert)/.test(n)) {
+    return { station: 'Beverages & Bar', mins: 6 };
+  }
+  if (/(combo|thali|pack|box|raita|papad|salad)/.test(n)) {
+    return { station: 'Packing', mins: 5 };
+  }
+  return { station: 'Hot Kitchen', mins: 15 };
+}
+
+function enrichSeedWithKds(data: PlatformData): PlatformData {
+  const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const restaurants = data.restaurants.map((r) => {
+    const cfg = SEED_KDS_STATIONS[r.id];
+    if (!cfg) return r;
+    return {
+      ...r,
+      kdsStations: [...cfg.stations],
+      kdsWarnMinutes: cfg.warn,
+      kdsOverdueMinutes: cfg.overdue,
+    };
+  });
+
+  const menuItems = data.menuItems.map((item) => {
+    const meta = inferSeedPrepStation(item.restaurantId, item.name);
+    return {
+      ...item,
+      prepStation: item.prepStation || meta.station,
+      estimatedPrepMinutes: item.estimatedPrepMinutes ?? meta.mins,
+    };
+  });
+
+  const activeAges: Record<string, { ageMins: number; startedMins?: number; priority?: 'normal' | 'rush' }> = {
+    'ORD-1101': { ageMins: 4, priority: 'normal' },
+    'ORD-1102': { ageMins: 13, startedMins: 11, priority: 'normal' },
+    'ORD-2101': { ageMins: 3, priority: 'normal' },
+    'ORD-2102': { ageMins: 12, startedMins: 10, priority: 'normal' },
+    'ORD-3101': { ageMins: 5, priority: 'normal' },
+    'ORD-3102': { ageMins: 14, startedMins: 12, priority: 'normal' },
+  };
+
+  const orders = data.orders.map((o) => {
+    const spec = activeAges[o.id];
+    if (!spec) {
+      return {
+        ...o,
+        kdsPriority: o.kdsPriority ?? 'normal',
+        kdsStationStatus: o.kdsStationStatus ?? {},
+      };
+    }
+    return {
+      ...o,
+      createdAt: minsAgo(spec.ageMins),
+      kitchenStartedAt: spec.startedMins ? minsAgo(spec.startedMins) : null,
+      kdsPriority: spec.priority ?? 'normal',
+      kdsStationStatus: o.kdsStationStatus ?? {},
+    };
+  });
+
+  const rushClones = [
+    { sourceId: 'ORD-1102', id: 'ORD-1190', ageMins: 24, startedMins: 20 },
+    { sourceId: 'ORD-2102', id: 'ORD-2190', ageMins: 23, startedMins: 19 },
+    { sourceId: 'ORD-3102', id: 'ORD-3190', ageMins: 25, startedMins: 21 },
+  ];
+
+  const existingIds = new Set(orders.map((o) => o.id));
+  for (const rc of rushClones) {
+    if (existingIds.has(rc.id)) continue;
+    const base = orders.find((o) => o.id === rc.sourceId);
+    if (!base) continue;
+    orders.push({
+      ...base,
+      id: rc.id,
+      status: 'preparing',
+      kdsPriority: 'rush',
+      createdAt: minsAgo(rc.ageMins),
+      kitchenStartedAt: minsAgo(rc.startedMins),
+      kitchenReadyAt: null,
+      kdsBumpedAt: null,
+      kdsStationStatus: {},
+    });
+  }
+
+  return {
+    ...data,
+    restaurants,
+    menuItems,
+    orders,
   };
 }
+
+function enrichSeedWithStaffRbac(data: PlatformData): PlatformData {
+  const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const staffMembers: NonNullable<PlatformData['staffMembers']> = [
+    { id: '11111111-1111-4111-8111-111111110001', userId: null, restaurantId: 'rest_spice_route', displayName: 'Vikram Rao', phone: '9845011101', email: 'vikram@spiceroute.in', role: 'owner', pinHash: DEMO_STAFF_PIN_HASHES.owner, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(20), createdAt: minsAgo(60 * 24 * 90), updatedAt: minsAgo(20) },
+    { id: '11111111-1111-4111-8111-111111110002', userId: null, restaurantId: 'rest_spice_route', displayName: 'Meera Deshmukh', phone: '9845011102', email: 'meera@spiceroute.in', role: 'manager', pinHash: DEMO_STAFF_PIN_HASHES.manager, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(45), createdAt: minsAgo(60 * 24 * 60), updatedAt: minsAgo(45) },
+    { id: '11111111-1111-4111-8111-111111110003', userId: null, restaurantId: 'rest_spice_route', displayName: 'Rohan Shetty', phone: '9845011103', email: 'rohan@spiceroute.in', role: 'cashier', pinHash: DEMO_STAFF_PIN_HASHES.cashier, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(15), createdAt: minsAgo(60 * 24 * 45), updatedAt: minsAgo(15) },
+    { id: '11111111-1111-4111-8111-111111110004', userId: null, restaurantId: 'rest_spice_route', displayName: 'Chef Ravi Kumar', phone: '9845011104', email: 'ravi@spiceroute.in', role: 'chef', pinHash: DEMO_STAFF_PIN_HASHES.chef, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(10), createdAt: minsAgo(60 * 24 * 40), updatedAt: minsAgo(10) },
+    { id: '11111111-1111-4111-8111-111111110005', userId: null, restaurantId: 'rest_spice_route', displayName: 'Deepak Nair', phone: '9845011105', email: 'deepak@spiceroute.in', role: 'waiter', pinHash: DEMO_STAFF_PIN_HASHES.waiter, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(35), createdAt: minsAgo(60 * 24 * 30), updatedAt: minsAgo(35) },
+    { id: '22222222-2222-4222-8222-222222220001', userId: null, restaurantId: 'rest_brew_crumb', displayName: 'Ananya Kapoor', phone: '9820012201', email: 'ananya@brewandcrumb.in', role: 'owner', pinHash: DEMO_STAFF_PIN_HASHES.owner, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(30), createdAt: minsAgo(60 * 24 * 80), updatedAt: minsAgo(30) },
+    { id: '22222222-2222-4222-8222-222222220002', userId: null, restaurantId: 'rest_brew_crumb', displayName: 'Kabir Malhotra', phone: '9820012202', email: 'kabir@brewandcrumb.in', role: 'manager', pinHash: DEMO_STAFF_PIN_HASHES.manager, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(60), createdAt: minsAgo(60 * 24 * 50), updatedAt: minsAgo(60) },
+    { id: '22222222-2222-4222-8222-222222220003', userId: null, restaurantId: 'rest_brew_crumb', displayName: 'Neha Joshi', phone: '9820012203', email: 'neha@brewandcrumb.in', role: 'cashier', pinHash: DEMO_STAFF_PIN_HASHES.cashier, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(25), createdAt: minsAgo(60 * 24 * 35), updatedAt: minsAgo(25) },
+    { id: '22222222-2222-4222-8222-222222220004', userId: null, restaurantId: 'rest_brew_crumb', displayName: 'Arjun Verma', phone: '9820012204', email: 'arjun@brewandcrumb.in', role: 'chef', pinHash: DEMO_STAFF_PIN_HASHES.chef, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(18), createdAt: minsAgo(60 * 24 * 28), updatedAt: minsAgo(18) },
+    { id: '33333333-3333-4333-8333-333333330001', userId: null, restaurantId: 'rest_nizams_biryani', displayName: 'Farhan Siddiqui', phone: '9849013301', email: 'farhan@nizamsbiryani.in', role: 'owner', pinHash: DEMO_STAFF_PIN_HASHES.owner, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(40), createdAt: minsAgo(60 * 24 * 100), updatedAt: minsAgo(40) },
+    { id: '33333333-3333-4333-8333-333333330002', userId: null, restaurantId: 'rest_nizams_biryani', displayName: 'Zoya Mirza', phone: '9849013302', email: 'zoya@nizamsbiryani.in', role: 'manager', pinHash: DEMO_STAFF_PIN_HASHES.manager, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(120), createdAt: minsAgo(60 * 24 * 70), updatedAt: minsAgo(120) },
+    { id: '33333333-3333-4333-8333-333333330003', userId: null, restaurantId: 'rest_nizams_biryani', displayName: 'Imran Qureshi', phone: '9849013303', email: 'imran@nizamsbiryani.in', role: 'cashier', pinHash: DEMO_STAFF_PIN_HASHES.cashier, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(50), createdAt: minsAgo(60 * 24 * 42), updatedAt: minsAgo(50) },
+    { id: '33333333-3333-4333-8333-333333330004', userId: null, restaurantId: 'rest_nizams_biryani', displayName: 'Chef Salim Khan', phone: '9849013304', email: 'salim@nizamsbiryani.in', role: 'chef', pinHash: DEMO_STAFF_PIN_HASHES.chef, isActive: true, permissionOverrides: {}, failedPinAttempts: 0, pinLockedUntil: null, lastLoginAt: minsAgo(12), createdAt: minsAgo(60 * 24 * 60), updatedAt: minsAgo(12) },
+  ];
+  const staffActivityLogs: NonNullable<PlatformData['staffActivityLogs']> = [
+    { id: 'sal_sr_5', restaurantId: 'rest_spice_route', staffId: '11111111-1111-4111-8111-111111110004', staffName: 'Chef Ravi Kumar', staffRole: 'chef', action: 'permission_denied', resource: 'coupons:manage', details: { reason: 'Restricted to kitchen operations' }, createdAt: minsAgo(10) },
+    { id: 'sal_sr_4', restaurantId: 'rest_spice_route', staffId: '11111111-1111-4111-8111-111111110003', staffName: 'Rohan Shetty', staffRole: 'cashier', action: 'pin_login', resource: 'pos', details: { counter: 'Main Counter' }, createdAt: minsAgo(15) },
+    { id: 'sal_sr_3', restaurantId: 'rest_spice_route', staffId: '11111111-1111-4111-8111-111111110004', staffName: 'Chef Ravi Kumar', staffRole: 'chef', action: 'pin_login', resource: 'kds', details: { station: 'Tandoor & Grill' }, createdAt: minsAgo(45) },
+    { id: 'sal_sr_2', restaurantId: 'rest_spice_route', staffId: '11111111-1111-4111-8111-111111110002', staffName: 'Meera Deshmukh', staffRole: 'manager', action: 'pin_login', resource: 'shift_pad', details: { device: 'Front Tablet' }, createdAt: minsAgo(120) },
+    { id: 'sal_sr_1', restaurantId: 'rest_spice_route', staffId: '11111111-1111-4111-8111-111111110001', staffName: 'Vikram Rao', staffRole: 'owner', action: 'staff_created', resource: 'staff', details: { targetName: 'Deepak Nair', role: 'waiter' }, createdAt: minsAgo(60 * 24 * 3) },
+    { id: 'sal_bc_4', restaurantId: 'rest_brew_crumb', staffId: '22222222-2222-4222-8222-222222220004', staffName: 'Arjun Verma', staffRole: 'chef', action: 'pin_login', resource: 'kds', details: { station: 'Bakery & Desserts' }, createdAt: minsAgo(18) },
+    { id: 'sal_bc_3', restaurantId: 'rest_brew_crumb', staffId: '22222222-2222-4222-8222-222222220003', staffName: 'Neha Joshi', staffRole: 'cashier', action: 'pin_login', resource: 'pos', details: { counter: 'Espresso Bar' }, createdAt: minsAgo(25) },
+    { id: 'sal_bc_2', restaurantId: 'rest_brew_crumb', staffId: '22222222-2222-4222-8222-222222220002', staffName: 'Kabir Malhotra', staffRole: 'manager', action: 'pin_login', resource: 'shift_pad', details: { device: 'Barista iPad' }, createdAt: minsAgo(90) },
+    { id: 'sal_bc_1', restaurantId: 'rest_brew_crumb', staffId: '22222222-2222-4222-8222-222222220001', staffName: 'Ananya Kapoor', staffRole: 'owner', action: 'staff_created', resource: 'staff', details: { targetName: 'Neha Joshi', role: 'cashier' }, createdAt: minsAgo(60 * 24 * 2) },
+    { id: 'sal_nb_4', restaurantId: 'rest_nizams_biryani', staffId: '33333333-3333-4333-8333-333333330004', staffName: 'Chef Salim Khan', staffRole: 'chef', action: 'pin_login', resource: 'kds', details: { station: 'Dum Handi' }, createdAt: minsAgo(12) },
+    { id: 'sal_nb_3', restaurantId: 'rest_nizams_biryani', staffId: '33333333-3333-4333-8333-333333330003', staffName: 'Imran Qureshi', staffRole: 'cashier', action: 'pin_login', resource: 'pos', details: { counter: 'Dispatch Desk' }, createdAt: minsAgo(50) },
+    { id: 'sal_nb_2', restaurantId: 'rest_nizams_biryani', staffId: '33333333-3333-4333-8333-333333330002', staffName: 'Zoya Mirza', staffRole: 'manager', action: 'role_updated', resource: 'staff', details: { targetName: 'Imran Qureshi', role: 'cashier' }, createdAt: minsAgo(60 * 24) },
+    { id: 'sal_nb_1', restaurantId: 'rest_nizams_biryani', staffId: '33333333-3333-4333-8333-333333330001', staffName: 'Farhan Siddiqui', staffRole: 'owner', action: 'staff_created', resource: 'staff', details: { targetName: 'Chef Salim Khan', role: 'chef' }, createdAt: minsAgo(60 * 24 * 4) },
+  ];
+  return { ...data, staffMembers, staffActivityLogs };
+}
+
+function enrichSeedWithInventory(data: PlatformData): PlatformData {
+  const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const created = minsAgo(60 * 24 * 14);
+  const updated = minsAgo(45);
+
+  const inventoryItems: NonNullable<PlatformData['inventoryItems']> = [
+    // Spice Route Kitchen (9 SKUs: 2 low_stock, 1 out_of_stock)
+    { id: 'inv_sr_paneer', restaurantId: 'rest_spice_route', name: 'Malai Paneer', sku: 'SR-DRY-001', category: 'dairy', unit: 'kg', currentStock: 4.5, parLevel: 3, unitCost: 380, supplierName: 'Nandini Dairy Co.', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_sr_chicken', restaurantId: 'rest_spice_route', name: 'Boneless Chicken Thigh', sku: 'SR-PRT-001', category: 'protein', unit: 'kg', currentStock: 2.1, parLevel: 4, unitCost: 340, supplierName: 'FreshMeat Bengaluru', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_sr_butter', restaurantId: 'rest_spice_route', name: 'Cultured White Butter', sku: 'SR-DRY-002', category: 'dairy', unit: 'kg', currentStock: 2.8, parLevel: 1.5, unitCost: 520, supplierName: 'Amul Institutional', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_sr_cream', restaurantId: 'rest_spice_route', name: 'Fresh Cooking Cream', sku: 'SR-DRY-003', category: 'dairy', unit: 'l', currentStock: 3.5, parLevel: 2, unitCost: 240, supplierName: 'Amul Institutional', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_sr_tomato', restaurantId: 'rest_spice_route', name: 'Roma Tomatoes', sku: 'SR-PRD-001', category: 'produce', unit: 'kg', currentStock: 12, parLevel: 6, unitCost: 48, supplierName: 'KR Market Greens', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_sr_basmati', restaurantId: 'rest_spice_route', name: 'Aged Basmati Rice', sku: 'SR-OTH-001', category: 'other', unit: 'kg', currentStock: 18, parLevel: 8, unitCost: 118, supplierName: 'India Gate Wholesale', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_sr_dal', restaurantId: 'rest_spice_route', name: 'Whole Black Urad Dal', sku: 'SR-OTH-002', category: 'other', unit: 'kg', currentStock: 5.4, parLevel: 3, unitCost: 145, supplierName: 'Deccan Pulses', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_sr_masala', restaurantId: 'rest_spice_route', name: 'House Garam Masala', sku: 'SR-SPC-001', category: 'spices', unit: 'g', currentStock: 320, parLevel: 500, unitCost: 1.2, supplierName: 'Byadgi Spice House', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_sr_box', restaurantId: 'rest_spice_route', name: 'Kraft Delivery Container', sku: 'SR-PKG-001', category: 'packaging', unit: 'pcs', currentStock: 0, parLevel: 80, unitCost: 9.5, supplierName: 'EcoPack India', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    // Brew & Crumb Café (8 SKUs: 2 low_stock, 1 out_of_stock)
+    { id: 'inv_bc_beans', restaurantId: 'rest_brew_crumb', name: 'Arabica Espresso Beans', sku: 'BC-BEV-001', category: 'beverage', unit: 'g', currentStock: 1400, parLevel: 1000, unitCost: 1.85, supplierName: 'Chikmagalur Roasters', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_bc_milk', restaurantId: 'rest_brew_crumb', name: 'Barista Full Cream Milk', sku: 'BC-DRY-001', category: 'dairy', unit: 'l', currentStock: 3.2, parLevel: 6, unitCost: 68, supplierName: 'Akshayakalpa Farms', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_bc_syrup', restaurantId: 'rest_brew_crumb', name: 'Hazelnut Syrup', sku: 'BC-BEV-002', category: 'beverage', unit: 'ml', currentStock: 1200, parLevel: 750, unitCost: 0.95, supplierName: 'Monin India', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_bc_tonic', restaurantId: 'rest_brew_crumb', name: 'Artisanal Tonic Water', sku: 'BC-BEV-003', category: 'beverage', unit: 'ml', currentStock: 0, parLevel: 1500, unitCost: 0.38, supplierName: 'Svami Distributors', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_bc_choco', restaurantId: 'rest_brew_crumb', name: 'Belgian Cocoa Sauce', sku: 'BC-BKR-001', category: 'bakery', unit: 'g', currentStock: 950, parLevel: 600, unitCost: 0.92, supplierName: 'Callebaut Partner', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_bc_bread', restaurantId: 'rest_brew_crumb', name: 'Sourdough Sandwich Loaf', sku: 'BC-BKR-002', category: 'bakery', unit: 'pcs', currentStock: 18, parLevel: 10, unitCost: 14, supplierName: 'Subko Bakehouse Supply', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_bc_patty', restaurantId: 'rest_brew_crumb', name: 'Crispy Paneer Patty', sku: 'BC-PRT-001', category: 'protein', unit: 'pcs', currentStock: 6, parLevel: 12, unitCost: 46, supplierName: 'Brew Prep Kitchen', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_bc_cup', restaurantId: 'rest_brew_crumb', name: 'Double-Wall Coffee Cup', sku: 'BC-PKG-001', category: 'packaging', unit: 'pcs', currentStock: 210, parLevel: 100, unitCost: 6.5, supplierName: 'EcoPack India', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    // Nizam's Royal Biryani (8 SKUs: 2 low_stock, 1 out_of_stock)
+    { id: 'inv_nb_basmati', restaurantId: 'rest_nizams_biryani', name: 'Extra-Long Dum Basmati', sku: 'NB-OTH-001', category: 'other', unit: 'kg', currentStock: 24, parLevel: 10, unitCost: 132, supplierName: 'Charminar Grains', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_nb_chicken', restaurantId: 'rest_nizams_biryani', name: 'Biryani Cut Chicken', sku: 'NB-PRT-001', category: 'protein', unit: 'kg', currentStock: 9.5, parLevel: 6, unitCost: 260, supplierName: 'Deccan Poultry', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_nb_mutton', restaurantId: 'rest_nizams_biryani', name: 'Tender Goat Shoulder', sku: 'NB-PRT-002', category: 'protein', unit: 'kg', currentStock: 1.8, parLevel: 4, unitCost: 780, supplierName: 'Begum Bazar Meats', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_nb_paneer', restaurantId: 'rest_nizams_biryani', name: 'Diced Malai Paneer', sku: 'NB-DRY-001', category: 'dairy', unit: 'kg', currentStock: 3.4, parLevel: 2, unitCost: 375, supplierName: 'Heritage Dairy', auto86MenuItems: true, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_nb_ghee', restaurantId: 'rest_nizams_biryani', name: 'Pure Cow Ghee', sku: 'NB-DRY-002', category: 'dairy', unit: 'kg', currentStock: 2.2, parLevel: 1.5, unitCost: 690, supplierName: 'Heritage Dairy', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_nb_saffron', restaurantId: 'rest_nizams_biryani', name: 'Kashmiri Saffron Strands', sku: 'NB-SPC-001', category: 'spices', unit: 'g', currentStock: 0, parLevel: 10, unitCost: 240, supplierName: 'Pampore Imports', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_nb_eggs', restaurantId: 'rest_nizams_biryani', name: 'Farm Fresh Eggs', sku: 'NB-PRT-003', category: 'protein', unit: 'pcs', currentStock: 28, parLevel: 40, unitCost: 7.5, supplierName: 'Secunderabad Farms', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+    { id: 'inv_nb_handi', restaurantId: 'rest_nizams_biryani', name: 'Clay Dum Handi (Large)', sku: 'NB-PKG-001', category: 'packaging', unit: 'pcs', currentStock: 42, parLevel: 25, unitCost: 28, supplierName: 'Hyderabad Potteries', auto86MenuItems: false, isActive: true, createdAt: created, updatedAt: updated },
+  ];
+
+  const menuItemRecipes: NonNullable<PlatformData['menuItemRecipes']> = [
+    // Spice Route Kitchen
+    { id: 'rcp_sr_1', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_paneer_tikka', inventoryItemId: 'inv_sr_paneer', quantityPerServing: 0.16, wasteFactorPercent: 5, updatedAt: updated },
+    { id: 'rcp_sr_2', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_paneer_tikka', inventoryItemId: 'inv_sr_cream', quantityPerServing: 0.03, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_sr_3', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_paneer_tikka', inventoryItemId: 'inv_sr_masala', quantityPerServing: 8, wasteFactorPercent: 2, updatedAt: updated },
+    { id: 'rcp_sr_4', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_butter_chicken', inventoryItemId: 'inv_sr_chicken', quantityPerServing: 0.2, wasteFactorPercent: 5, updatedAt: updated },
+    { id: 'rcp_sr_5', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_butter_chicken', inventoryItemId: 'inv_sr_butter', quantityPerServing: 0.045, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_sr_6', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_butter_chicken', inventoryItemId: 'inv_sr_cream', quantityPerServing: 0.04, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_sr_7', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_butter_chicken', inventoryItemId: 'inv_sr_tomato', quantityPerServing: 0.18, wasteFactorPercent: 8, updatedAt: updated },
+    { id: 'rcp_sr_8', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_paneer_bm', inventoryItemId: 'inv_sr_paneer', quantityPerServing: 0.15, wasteFactorPercent: 4, updatedAt: updated },
+    { id: 'rcp_sr_9', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_paneer_bm', inventoryItemId: 'inv_sr_butter', quantityPerServing: 0.04, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_sr_10', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_paneer_bm', inventoryItemId: 'inv_sr_tomato', quantityPerServing: 0.16, wasteFactorPercent: 6, updatedAt: updated },
+    { id: 'rcp_sr_11', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_dal_makhani', inventoryItemId: 'inv_sr_dal', quantityPerServing: 0.12, wasteFactorPercent: 3, updatedAt: updated },
+    { id: 'rcp_sr_12', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_dal_makhani', inventoryItemId: 'inv_sr_butter', quantityPerServing: 0.035, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_sr_13', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_dal_makhani', inventoryItemId: 'inv_sr_cream', quantityPerServing: 0.03, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_sr_14', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_jeera_rice', inventoryItemId: 'inv_sr_basmati', quantityPerServing: 0.14, wasteFactorPercent: 2, updatedAt: updated },
+    { id: 'rcp_sr_15', restaurantId: 'rest_spice_route', menuItemId: 'item_sr_jeera_rice', inventoryItemId: 'inv_sr_butter', quantityPerServing: 0.015, wasteFactorPercent: 0, updatedAt: updated },
+    // Brew & Crumb Café
+    { id: 'rcp_bc_1', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_cappuccino', inventoryItemId: 'inv_bc_beans', quantityPerServing: 18, wasteFactorPercent: 5, updatedAt: updated },
+    { id: 'rcp_bc_2', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_cappuccino', inventoryItemId: 'inv_bc_milk', quantityPerServing: 0.18, wasteFactorPercent: 4, updatedAt: updated },
+    { id: 'rcp_bc_3', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_cappuccino', inventoryItemId: 'inv_bc_cup', quantityPerServing: 1, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_bc_4', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_hazelnut_latte', inventoryItemId: 'inv_bc_beans', quantityPerServing: 18, wasteFactorPercent: 5, updatedAt: updated },
+    { id: 'rcp_bc_5', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_hazelnut_latte', inventoryItemId: 'inv_bc_milk', quantityPerServing: 0.22, wasteFactorPercent: 4, updatedAt: updated },
+    { id: 'rcp_bc_6', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_hazelnut_latte', inventoryItemId: 'inv_bc_syrup', quantityPerServing: 25, wasteFactorPercent: 2, updatedAt: updated },
+    { id: 'rcp_bc_7', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_espresso_tonic', inventoryItemId: 'inv_bc_beans', quantityPerServing: 18, wasteFactorPercent: 5, updatedAt: updated },
+    { id: 'rcp_bc_8', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_espresso_tonic', inventoryItemId: 'inv_bc_tonic', quantityPerServing: 180, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_bc_9', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_choco_shake', inventoryItemId: 'inv_bc_milk', quantityPerServing: 0.24, wasteFactorPercent: 3, updatedAt: updated },
+    { id: 'rcp_bc_10', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_choco_shake', inventoryItemId: 'inv_bc_choco', quantityPerServing: 45, wasteFactorPercent: 3, updatedAt: updated },
+    { id: 'rcp_bc_11', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_bombay_sandwich', inventoryItemId: 'inv_bc_bread', quantityPerServing: 2, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_bc_12', restaurantId: 'rest_brew_crumb', menuItemId: 'item_bc_paneer_burger', inventoryItemId: 'inv_bc_patty', quantityPerServing: 1, wasteFactorPercent: 0, updatedAt: updated },
+    // Nizam's Royal Biryani
+    { id: 'rcp_nb_1', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_chicken_dum', inventoryItemId: 'inv_nb_basmati', quantityPerServing: 0.16, wasteFactorPercent: 4, updatedAt: updated },
+    { id: 'rcp_nb_2', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_chicken_dum', inventoryItemId: 'inv_nb_chicken', quantityPerServing: 0.22, wasteFactorPercent: 6, updatedAt: updated },
+    { id: 'rcp_nb_3', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_chicken_dum', inventoryItemId: 'inv_nb_ghee', quantityPerServing: 0.025, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_nb_4', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_mutton_dum', inventoryItemId: 'inv_nb_basmati', quantityPerServing: 0.16, wasteFactorPercent: 4, updatedAt: updated },
+    { id: 'rcp_nb_5', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_mutton_dum', inventoryItemId: 'inv_nb_mutton', quantityPerServing: 0.2, wasteFactorPercent: 6, updatedAt: updated },
+    { id: 'rcp_nb_6', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_mutton_dum', inventoryItemId: 'inv_nb_ghee', quantityPerServing: 0.03, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_nb_7', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_paneer_biryani', inventoryItemId: 'inv_nb_basmati', quantityPerServing: 0.15, wasteFactorPercent: 3, updatedAt: updated },
+    { id: 'rcp_nb_8', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_paneer_biryani', inventoryItemId: 'inv_nb_paneer', quantityPerServing: 0.15, wasteFactorPercent: 4, updatedAt: updated },
+    { id: 'rcp_nb_9', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_egg_dum', inventoryItemId: 'inv_nb_basmati', quantityPerServing: 0.15, wasteFactorPercent: 3, updatedAt: updated },
+    { id: 'rcp_nb_10', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_egg_dum', inventoryItemId: 'inv_nb_eggs', quantityPerServing: 2, wasteFactorPercent: 0, updatedAt: updated },
+    { id: 'rcp_nb_11', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_chicken_handi', inventoryItemId: 'inv_nb_basmati', quantityPerServing: 0.45, wasteFactorPercent: 4, updatedAt: updated },
+    { id: 'rcp_nb_12', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_chicken_handi', inventoryItemId: 'inv_nb_chicken', quantityPerServing: 0.65, wasteFactorPercent: 5, updatedAt: updated },
+    { id: 'rcp_nb_13', restaurantId: 'rest_nizams_biryani', menuItemId: 'item_nb_chicken_handi', inventoryItemId: 'inv_nb_handi', quantityPerServing: 1, wasteFactorPercent: 0, updatedAt: updated },
+  ];
+
+  const inventoryTransactions: NonNullable<PlatformData['inventoryTransactions']> = [
+    { id: 'itx_sr_1', restaurantId: 'rest_spice_route', inventoryItemId: 'inv_sr_paneer', orderId: null, txType: 'purchase_restock', quantityDelta: 6, stockAfter: 6, unitCostSnapshot: 380, note: 'Morning dairy delivery', actorName: 'Meera Deshmukh', createdAt: minsAgo(60 * 24 * 3) },
+    { id: 'itx_sr_2', restaurantId: 'rest_spice_route', inventoryItemId: 'inv_sr_chicken', orderId: null, txType: 'purchase_restock', quantityDelta: 5, stockAfter: 5, unitCostSnapshot: 340, note: 'Weekly butcher invoice #412', actorName: 'Meera Deshmukh', createdAt: minsAgo(60 * 24 * 2) },
+    { id: 'itx_sr_3', restaurantId: 'rest_spice_route', inventoryItemId: 'inv_sr_tomato', orderId: null, txType: 'wastage', quantityDelta: -1.2, stockAfter: 12, unitCostSnapshot: 48, note: 'Bruised produce discarded during prep', actorName: 'Chef Ravi Kumar', createdAt: minsAgo(60 * 24) },
+    { id: 'itx_sr_4', restaurantId: 'rest_spice_route', inventoryItemId: 'inv_sr_paneer', orderId: 'ORD-1101', txType: 'order_deduction', quantityDelta: -0.336, stockAfter: 4.5, unitCostSnapshot: 380, note: 'Auto-deduction for demo order', actorName: 'System', createdAt: minsAgo(360) },
+    { id: 'itx_sr_5', restaurantId: 'rest_spice_route', inventoryItemId: 'inv_sr_box', orderId: null, txType: 'manual_adjustment', quantityDelta: -80, stockAfter: 0, unitCostSnapshot: 9.5, note: 'Stocktake reconciliation', actorName: 'Vikram Rao', createdAt: minsAgo(120) },
+    { id: 'itx_bc_1', restaurantId: 'rest_brew_crumb', inventoryItemId: 'inv_bc_beans', orderId: null, txType: 'purchase_restock', quantityDelta: 2000, stockAfter: 2000, unitCostSnapshot: 1.85, note: 'Fresh roast batch #19', actorName: 'Kabir Malhotra', createdAt: minsAgo(60 * 24 * 4) },
+    { id: 'itx_bc_2', restaurantId: 'rest_brew_crumb', inventoryItemId: 'inv_bc_milk', orderId: null, txType: 'purchase_restock', quantityDelta: 12, stockAfter: 12, unitCostSnapshot: 68, note: 'Farm milk crate', actorName: 'Kabir Malhotra', createdAt: minsAgo(60 * 24 * 2) },
+    { id: 'itx_bc_3', restaurantId: 'rest_brew_crumb', inventoryItemId: 'inv_bc_beans', orderId: null, txType: 'wastage', quantityDelta: -85, stockAfter: 1400, unitCostSnapshot: 1.85, note: 'Morning grinder dial-in waste', actorName: 'Arjun Verma', createdAt: minsAgo(60 * 24) },
+    { id: 'itx_bc_4', restaurantId: 'rest_brew_crumb', inventoryItemId: 'inv_bc_milk', orderId: 'ORD-2101', txType: 'order_deduction', quantityDelta: -0.374, stockAfter: 3.2, unitCostSnapshot: 68, note: 'Auto-deduction for demo order', actorName: 'System', createdAt: minsAgo(300) },
+    { id: 'itx_bc_5', restaurantId: 'rest_brew_crumb', inventoryItemId: 'inv_bc_tonic', orderId: null, txType: 'manual_adjustment', quantityDelta: -500, stockAfter: 0, unitCostSnapshot: 0.38, note: 'Damaged crate written off', actorName: 'Ananya Kapoor', createdAt: minsAgo(180) },
+    { id: 'itx_nb_1', restaurantId: 'rest_nizams_biryani', inventoryItemId: 'inv_nb_basmati', orderId: null, txType: 'purchase_restock', quantityDelta: 30, stockAfter: 30, unitCostSnapshot: 132, note: 'Monthly rice sack delivery', actorName: 'Zoya Mirza', createdAt: minsAgo(60 * 24 * 5) },
+    { id: 'itx_nb_2', restaurantId: 'rest_nizams_biryani', inventoryItemId: 'inv_nb_mutton', orderId: null, txType: 'purchase_restock', quantityDelta: 5, stockAfter: 5, unitCostSnapshot: 780, note: 'Morning butcher delivery', actorName: 'Zoya Mirza', createdAt: minsAgo(60 * 24 * 2) },
+    { id: 'itx_nb_3', restaurantId: 'rest_nizams_biryani', inventoryItemId: 'inv_nb_eggs', orderId: null, txType: 'wastage', quantityDelta: -4, stockAfter: 28, unitCostSnapshot: 7.5, note: 'Cracked during boiling', actorName: 'Chef Salim Khan', createdAt: minsAgo(60 * 24) },
+    { id: 'itx_nb_4', restaurantId: 'rest_nizams_biryani', inventoryItemId: 'inv_nb_chicken', orderId: 'ORD-3101', txType: 'order_deduction', quantityDelta: -0.466, stockAfter: 9.5, unitCostSnapshot: 260, note: 'Auto-deduction for demo order', actorName: 'System', createdAt: minsAgo(240) },
+    { id: 'itx_nb_5', restaurantId: 'rest_nizams_biryani', inventoryItemId: 'inv_nb_saffron', orderId: null, txType: 'manual_adjustment', quantityDelta: -5, stockAfter: 0, unitCostSnapshot: 240, note: 'Used in weekend catering batch', actorName: 'Farhan Siddiqui', createdAt: minsAgo(120) },
+  ];
+
+  return { ...data, inventoryItems, menuItemRecipes, inventoryTransactions };
+}
+
+function enrichSeedWithExpenses(data: PlatformData): PlatformData {
+  const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const todayIso = istNow.toISOString().slice(0, 10);
+  const monthStart = `${todayIso.slice(0, 7)}-01`;
+  const daysAgoIso = (days: number) => {
+    const d = new Date(istNow.getTime() - days * 24 * 60 * 60 * 1000);
+    return d.toISOString().slice(0, 10);
+  };
+  const nowIso = new Date().toISOString();
+
+  const restaurantExpenses: NonNullable<PlatformData['restaurantExpenses']> = [
+    // Spice Route Kitchen
+    { id: 'exp_sr_1', restaurantId: 'rest_spice_route', title: 'Outlet Rent — Indiranagar', category: 'rent', amount: 85000, expenseDate: monthStart, paymentMethod: 'bank_transfer', isRecurringMonthly: true, vendorName: 'Prestige Commercial Estates', note: 'Monthly lease', createdBy: 'Meera Deshmukh', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_sr_2', restaurantId: 'rest_spice_route', title: 'Kitchen & Floor Staff Payroll', category: 'salaries', amount: 142000, expenseDate: monthStart, paymentMethod: 'bank_transfer', isRecurringMonthly: true, vendorName: 'Internal Payroll', note: '6 full-time staff', createdBy: 'Meera Deshmukh', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_sr_3', restaurantId: 'rest_spice_route', title: 'ThaliDesk Growth SaaS Plan', category: 'software', amount: 1999, expenseDate: monthStart, paymentMethod: 'upi', isRecurringMonthly: true, vendorName: 'ThaliDesk', note: 'Monthly subscription', createdBy: 'Meera Deshmukh', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_sr_4', restaurantId: 'rest_spice_route', title: 'BESCOM Electricity Bill', category: 'utilities', amount: 18450, expenseDate: daysAgoIso(4), paymentMethod: 'upi', isRecurringMonthly: false, vendorName: 'BESCOM', note: 'Kitchen load meter', createdBy: 'Meera Deshmukh', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_sr_5', restaurantId: 'rest_spice_route', title: 'Commercial LPG Refills (4x 19kg)', category: 'utilities', amount: 7600, expenseDate: daysAgoIso(2), paymentMethod: 'cash', isRecurringMonthly: false, vendorName: 'Indane Gas Agency', note: 'Tandoor & range burners', createdBy: 'Vikram Rao', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_sr_6', restaurantId: 'rest_spice_route', title: 'Eco Kraft Meal Boxes Batch', category: 'packaging', amount: 6200, expenseDate: daysAgoIso(6), paymentMethod: 'upi', isRecurringMonthly: false, vendorName: 'GreenPack India', note: '650 leak-proof containers', createdBy: 'Vikram Rao', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_sr_7', restaurantId: 'rest_spice_route', title: 'Instagram Local Reels Boost', category: 'marketing', amount: 4500, expenseDate: daysAgoIso(3), paymentMethod: 'card', isRecurringMonthly: false, vendorName: 'Meta Ads', note: 'Weekend dinner promo', createdBy: 'Meera Deshmukh', createdAt: nowIso, updatedAt: nowIso },
+    // Brew & Crumb Cafe
+    { id: 'exp_bc_1', restaurantId: 'rest_brew_crumb', title: 'Cafe Rent — Bandra West', category: 'rent', amount: 95000, expenseDate: monthStart, paymentMethod: 'bank_transfer', isRecurringMonthly: true, vendorName: 'Seaface Properties', note: 'Corner retail unit', createdBy: 'Kabir Malhotra', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_bc_2', restaurantId: 'rest_brew_crumb', title: 'Barista & Bakery Payroll', category: 'salaries', amount: 118000, expenseDate: monthStart, paymentMethod: 'bank_transfer', isRecurringMonthly: true, vendorName: 'Internal Payroll', note: '5 full-time staff', createdBy: 'Kabir Malhotra', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_bc_3', restaurantId: 'rest_brew_crumb', title: 'ThaliDesk Pro SaaS Plan', category: 'software', amount: 3499, expenseDate: monthStart, paymentMethod: 'card', isRecurringMonthly: true, vendorName: 'ThaliDesk', note: 'Monthly subscription', createdBy: 'Kabir Malhotra', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_bc_4', restaurantId: 'rest_brew_crumb', title: 'Specialty Roaster Bean Drop', category: 'ingredients_direct', amount: 14800, expenseDate: daysAgoIso(5), paymentMethod: 'bank_transfer', isRecurringMonthly: false, vendorName: 'Blue Tokai Roasters', note: '8kg espresso blend', createdBy: 'Kabir Malhotra', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_bc_5', restaurantId: 'rest_brew_crumb', title: 'Espresso Machine Descaling AMC', category: 'maintenance', amount: 3200, expenseDate: daysAgoIso(3), paymentMethod: 'upi', isRecurringMonthly: false, vendorName: 'LaMarzocco Service', note: 'Group head gasket service', createdBy: 'Ananya Kapoor', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_bc_6', restaurantId: 'rest_brew_crumb', title: 'Printed Double-Wall Cups (1000)', category: 'packaging', amount: 5400, expenseDate: daysAgoIso(7), paymentMethod: 'upi', isRecurringMonthly: false, vendorName: 'CupCraft Mumbai', note: '8oz & 12oz lids', createdBy: 'Ananya Kapoor', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_bc_7', restaurantId: 'rest_brew_crumb', title: 'Adani Electricity Bill', category: 'utilities', amount: 14200, expenseDate: daysAgoIso(1), paymentMethod: 'upi', isRecurringMonthly: false, vendorName: 'Adani Electricity', note: 'Monthly AC & chillers', createdBy: 'Kabir Malhotra', createdAt: nowIso, updatedAt: nowIso },
+    // Nizam's Royal Biryani
+    { id: 'exp_nb_1', restaurantId: 'rest_nizams_biryani', title: 'Central Kitchen Rent — Jubilee Hills', category: 'rent', amount: 72000, expenseDate: monthStart, paymentMethod: 'bank_transfer', isRecurringMonthly: true, vendorName: 'Deccan Realty', note: 'Cloud kitchen lease', createdBy: 'Zoya Mirza', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_nb_2', restaurantId: 'rest_nizams_biryani', title: 'Cooks & Riders Payroll', category: 'salaries', amount: 128000, expenseDate: monthStart, paymentMethod: 'bank_transfer', isRecurringMonthly: true, vendorName: 'Internal Payroll', note: '7 full-time staff', createdBy: 'Zoya Mirza', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_nb_3', restaurantId: 'rest_nizams_biryani', title: 'ThaliDesk Growth SaaS Plan', category: 'software', amount: 1999, expenseDate: monthStart, paymentMethod: 'upi', isRecurringMonthly: true, vendorName: 'ThaliDesk', note: 'Monthly subscription', createdBy: 'Zoya Mirza', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_nb_4', restaurantId: 'rest_nizams_biryani', title: 'Earthen Handi Pot Shipment', category: 'packaging', amount: 9600, expenseDate: daysAgoIso(5), paymentMethod: 'cash', isRecurringMonthly: false, vendorName: 'Charminar Terracotta', note: '400 clay dum handis', createdBy: 'Farhan Siddiqui', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_nb_5', restaurantId: 'rest_nizams_biryani', title: 'Local Rider Fuel Payouts', category: 'delivery_payout', amount: 6800, expenseDate: daysAgoIso(2), paymentMethod: 'upi', isRecurringMonthly: false, vendorName: 'In-House Fleet', note: 'Weekly direct delivery stipend', createdBy: 'Farhan Siddiqui', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_nb_6', restaurantId: 'rest_nizams_biryani', title: 'Commercial LPG Cylinders', category: 'utilities', amount: 9500, expenseDate: daysAgoIso(4), paymentMethod: 'cash', isRecurringMonthly: false, vendorName: 'HP Gas Agency', note: '5x 19kg cylinders', createdBy: 'Zoya Mirza', createdAt: nowIso, updatedAt: nowIso },
+    { id: 'exp_nb_7', restaurantId: 'rest_nizams_biryani', title: 'Google Search Local Ads', category: 'marketing', amount: 3800, expenseDate: daysAgoIso(1), paymentMethod: 'card', isRecurringMonthly: false, vendorName: 'Google Ads', note: 'Biryani near me campaign', createdBy: 'Zoya Mirza', createdAt: nowIso, updatedAt: nowIso },
+  ];
+
+  return { ...data, restaurantExpenses };
+}
+

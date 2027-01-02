@@ -31,6 +31,17 @@ import {
   sanitizeFeedbackTags,
   sanitizeManagerNote,
 } from '@/src/lib/feedbackShield';
+import {
+  DEFAULT_KDS_OVERDUE_MINUTES,
+  DEFAULT_KDS_WARN_MINUTES,
+  DEFAULT_PREP_STATION,
+  getRestaurantKdsStations,
+  normalizeEstimatedPrepMinutes,
+  normalizeKdsPriority,
+  normalizeKdsStationStatusMap,
+  normalizePrepStation,
+  sanitizeKdsStations,
+} from '@/src/lib/kdsEngine';
 import type {
   BillingStatus,
   Category,
@@ -119,6 +130,9 @@ export interface RestaurantRow {
   suspended_reason?: string | null;
   suspended_at?: string | null;
   suspended_by?: string | null;
+  kds_stations?: string[] | null;
+  kds_warn_minutes?: number | null;
+  kds_overdue_minutes?: number | null;
   created_at: string;
 }
 
@@ -165,6 +179,8 @@ export interface MenuItemRow {
   is_combo?: boolean | null;
   combo_items?: unknown;
   compare_at_price?: number | string | null;
+  prep_station?: string | null;
+  estimated_prep_minutes?: number | null;
 }
 
 export interface OrderRow {
@@ -214,6 +230,11 @@ export interface OrderRow {
   delivery_lng?: number | string | null;
   eta_minutes?: number | null;
   tracking_events?: unknown;
+  kds_station_status?: Record<string, unknown> | null;
+  kds_priority?: string | null;
+  kitchen_started_at?: string | null;
+  kitchen_ready_at?: string | null;
+  kds_bumped_at?: string | null;
   created_at: string;
 }
 
@@ -376,6 +397,15 @@ export function mapRestaurantFromRow(row: RestaurantRow): Restaurant {
     suspendedReason: row.suspended_reason ?? '',
     suspendedAt: row.suspended_at ?? null,
     suspendedBy: row.suspended_by ?? '',
+    kdsStations: getRestaurantKdsStations({ kdsStations: row.kds_stations ?? undefined }),
+    kdsWarnMinutes: Math.min(
+      60,
+      Math.max(1, Math.round(Number(row.kds_warn_minutes ?? DEFAULT_KDS_WARN_MINUTES) || DEFAULT_KDS_WARN_MINUTES))
+    ),
+    kdsOverdueMinutes: Math.min(
+      120,
+      Math.max(2, Math.round(Number(row.kds_overdue_minutes ?? DEFAULT_KDS_OVERDUE_MINUTES) || DEFAULT_KDS_OVERDUE_MINUTES))
+    ),
     createdAt: row.created_at,
   };
 }
@@ -537,6 +567,18 @@ export function mapRestaurantPatchToRow(
   if (patch.suspendedBy !== undefined) {
     row.suspended_by = patch.suspendedBy;
   }
+  if (patch.kdsStations !== undefined) {
+    const check = sanitizeKdsStations(patch.kdsStations);
+    if (check.ok) row.kds_stations = check.stations;
+  }
+  if (patch.kdsWarnMinutes !== undefined) {
+    const n = Number(patch.kdsWarnMinutes);
+    if (Number.isFinite(n)) row.kds_warn_minutes = Math.min(60, Math.max(1, Math.round(n)));
+  }
+  if (patch.kdsOverdueMinutes !== undefined) {
+    const n = Number(patch.kdsOverdueMinutes);
+    if (Number.isFinite(n)) row.kds_overdue_minutes = Math.min(120, Math.max(2, Math.round(n)));
+  }
   return row;
 }
 
@@ -617,6 +659,8 @@ export function mapMenuItemFromRow(row: MenuItemRow): MenuItem {
     isCombo: Boolean(row.is_combo),
     comboItems: normalizeComboItems(row.combo_items),
     compareAtPrice: normalizeCompareAtPrice(row.compare_at_price),
+    prepStation: normalizePrepStation(row.prep_station, DEFAULT_PREP_STATION),
+    estimatedPrepMinutes: normalizeEstimatedPrepMinutes(row.estimated_prep_minutes),
   };
 }
 
@@ -640,6 +684,12 @@ export function mapMenuItemPatchToRow(
   if (patch.comboItems !== undefined) row.combo_items = normalizeComboItems(patch.comboItems);
   if (patch.compareAtPrice !== undefined) {
     row.compare_at_price = normalizeCompareAtPrice(patch.compareAtPrice);
+  }
+  if (patch.prepStation !== undefined) {
+    row.prep_station = normalizePrepStation(patch.prepStation, DEFAULT_PREP_STATION);
+  }
+  if (patch.estimatedPrepMinutes !== undefined) {
+    row.estimated_prep_minutes = normalizeEstimatedPrepMinutes(patch.estimatedPrepMinutes);
   }
   return row;
 }
@@ -733,6 +783,11 @@ export function mapOrderFromRow(row: OrderRow): Order {
         ? Math.max(0, Math.round(Number(row.eta_minutes)))
         : null,
     trackingEvents: normalizeTrackingEvents(row.tracking_events),
+    kdsStationStatus: normalizeKdsStationStatusMap(row.kds_station_status),
+    kdsPriority: normalizeKdsPriority(row.kds_priority),
+    kitchenStartedAt: row.kitchen_started_at ?? null,
+    kitchenReadyAt: row.kitchen_ready_at ?? null,
+    kdsBumpedAt: row.kds_bumped_at ?? null,
     createdAt: row.created_at,
   };
 }
@@ -784,6 +839,11 @@ export function mapOrderToInsertRow(order: Order): Record<string, unknown> {
     delivery_lng: order.deliveryLng ?? null,
     eta_minutes: order.etaMinutes ?? null,
     tracking_events: normalizeTrackingEvents(order.trackingEvents),
+    kds_station_status: normalizeKdsStationStatusMap(order.kdsStationStatus),
+    kds_priority: normalizeKdsPriority(order.kdsPriority),
+    kitchen_started_at: order.kitchenStartedAt ?? null,
+    kitchen_ready_at: order.kitchenReadyAt ?? null,
+    kds_bumped_at: order.kdsBumpedAt ?? null,
     created_at: order.createdAt,
   };
   if (order.publicBillToken) {
@@ -1209,6 +1269,577 @@ export function mapCustomerReferralToInsertRow(
     referee_credit: ref.refereeCredit,
     created_at: ref.createdAt,
   };
+}
+
+// ==========================================
+// Module #18: Owned Customer CRM Mappers
+// ==========================================
+
+export interface CustomerCrmProfileRow {
+  id: string;
+  restaurant_id: string;
+  customer_phone: string;
+  display_name?: string | null;
+  tags?: string[] | null;
+  notes?: string | null;
+  whatsapp_opt_in?: boolean | null;
+  whatsapp_opt_in_at?: string | null;
+  whatsapp_opt_out_at?: string | null;
+  preferred_order_type?: string | null;
+  last_campaign_sent_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function mapCustomerCrmProfileFromRow(
+  row: CustomerCrmProfileRow
+): import('@/src/types').CustomerCrmProfile {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    customerPhone: row.customer_phone,
+    displayName: row.display_name ?? '',
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    notes: row.notes ?? '',
+    whatsappOptIn: Boolean(row.whatsapp_opt_in),
+    whatsappOptInAt: row.whatsapp_opt_in_at ?? null,
+    whatsappOptOutAt: row.whatsapp_opt_out_at ?? null,
+    preferredOrderType:
+      row.preferred_order_type === 'delivery' ||
+      row.preferred_order_type === 'pickup' ||
+      row.preferred_order_type === 'dine_in'
+        ? row.preferred_order_type
+        : null,
+    lastCampaignSentAt: row.last_campaign_sent_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapCustomerCrmProfileToUpsertRow(
+  profile: import('@/src/types').CustomerCrmProfile
+): Record<string, unknown> {
+  return {
+    id: profile.id,
+    restaurant_id: profile.restaurantId,
+    customer_phone: profile.customerPhone,
+    display_name: profile.displayName ?? null,
+    tags: profile.tags ?? [],
+    notes: profile.notes ?? '',
+    whatsapp_opt_in: Boolean(profile.whatsappOptIn),
+    whatsapp_opt_in_at: profile.whatsappOptInAt ?? null,
+    whatsapp_opt_out_at: profile.whatsappOptOutAt ?? null,
+    preferred_order_type: profile.preferredOrderType ?? null,
+    last_campaign_sent_at: profile.lastCampaignSentAt ?? null,
+    created_at: profile.createdAt,
+    updated_at: profile.updatedAt,
+  };
+}
+
+export interface CrmWinbackCampaignRow {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  target_segment: string;
+  channel: string;
+  coupon_code?: string | null;
+  message_template: string;
+  recipient_count: number | string;
+  excluded_opt_out_count: number | string;
+  created_by: string;
+  created_at: string;
+}
+
+export function mapCrmWinbackCampaignFromRow(
+  row: CrmWinbackCampaignRow
+): import('@/src/types').CrmWinbackCampaign {
+  const seg = row.target_segment;
+  const targetSegment: import('@/src/types').RfmSegment | 'all' =
+    seg === 'vip' ||
+    seg === 'regular' ||
+    seg === 'new' ||
+    seg === 'at_risk' ||
+    seg === 'churned' ||
+    seg === 'all'
+      ? seg
+      : 'all';
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    name: row.name,
+    targetSegment,
+    channel: row.channel === 'sms' ? 'sms' : 'whatsapp',
+    couponCode: row.coupon_code ?? null,
+    messageTemplate: row.message_template,
+    recipientCount: Number(row.recipient_count ?? 0),
+    excludedOptOutCount: Number(row.excluded_opt_out_count ?? 0),
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapCrmWinbackCampaignToInsertRow(
+  campaign: import('@/src/types').CrmWinbackCampaign
+): Record<string, unknown> {
+  return {
+    id: campaign.id,
+    restaurant_id: campaign.restaurantId,
+    name: campaign.name,
+    target_segment: campaign.targetSegment,
+    channel: campaign.channel,
+    coupon_code: campaign.couponCode ?? null,
+    message_template: campaign.messageTemplate,
+    recipient_count: campaign.recipientCount,
+    excluded_opt_out_count: campaign.excludedOptOutCount,
+    created_by: campaign.createdBy,
+    created_at: campaign.createdAt,
+  };
+}
+
+export interface StaffMemberRow {
+  id: string;
+  user_id?: string | null;
+  restaurant_id: string;
+  display_name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  role: string;
+  pin_hash?: string | null;
+  is_active?: boolean | null;
+  permission_overrides?: Record<string, unknown> | null;
+  failed_pin_attempts?: number | null;
+  pin_locked_until?: string | null;
+  last_login_at?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface StaffActivityLogRow {
+  id: string;
+  restaurant_id: string;
+  staff_id?: string | null;
+  staff_name?: string | null;
+  staff_role?: string | null;
+  action: string;
+  resource?: string | null;
+  details?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export function mapStaffMemberFromRow(
+  row: StaffMemberRow
+): import('@/src/types').StaffMember {
+  const rawRole = row.role;
+  const role: import('@/src/types').StaffRole =
+    rawRole === 'owner' ||
+    rawRole === 'manager' ||
+    rawRole === 'cashier' ||
+    rawRole === 'chef' ||
+    rawRole === 'waiter'
+      ? rawRole
+      : 'waiter';
+  const rawOverrides =
+    row.permission_overrides &&
+    typeof row.permission_overrides === 'object' &&
+    !Array.isArray(row.permission_overrides)
+      ? row.permission_overrides
+      : {};
+  const permissionOverrides: import('@/src/types').StaffPermissionOverrides = {};
+  for (const [k, v] of Object.entries(rawOverrides)) {
+    if (typeof v === 'boolean') {
+      permissionOverrides[k as import('@/src/types').StaffPermission] = v;
+    }
+  }
+  return {
+    id: row.id,
+    userId: row.user_id ?? null,
+    restaurantId: row.restaurant_id,
+    displayName: typeof row.display_name === 'string' ? row.display_name : '',
+    phone: typeof row.phone === 'string' ? row.phone : '',
+    email: typeof row.email === 'string' ? row.email : '',
+    role,
+    pinHash: typeof row.pin_hash === 'string' ? row.pin_hash : '',
+    isActive: row.is_active !== false,
+    permissionOverrides,
+    failedPinAttempts: Math.max(0, Number(row.failed_pin_attempts ?? 0) || 0),
+    pinLockedUntil: row.pin_locked_until ?? null,
+    lastLoginAt: row.last_login_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? row.created_at,
+  };
+}
+
+export function mapStaffMemberToInsertRow(
+  member: import('@/src/types').StaffMember
+): Record<string, unknown> {
+  return {
+    ...(member.id ? { id: member.id } : {}),
+    user_id: member.userId ?? null,
+    restaurant_id: member.restaurantId,
+    display_name: member.displayName,
+    phone: member.phone,
+    email: member.email,
+    role: member.role,
+    pin_hash: member.pinHash,
+    is_active: member.isActive,
+    permission_overrides: member.permissionOverrides ?? {},
+    failed_pin_attempts: member.failedPinAttempts ?? 0,
+    pin_locked_until: member.pinLockedUntil ?? null,
+    last_login_at: member.lastLoginAt ?? null,
+    updated_at: member.updatedAt,
+  };
+}
+
+export function mapStaffMemberPatchToRow(
+  patch: Partial<Omit<import('@/src/types').StaffMember, 'id' | 'restaurantId' | 'createdAt'>>
+): Record<string, unknown> {
+  const row: Record<string, unknown> = {
+    updated_at: patch.updatedAt ?? new Date().toISOString(),
+  };
+  if (patch.displayName !== undefined) row.display_name = patch.displayName;
+  if (patch.phone !== undefined) row.phone = patch.phone;
+  if (patch.email !== undefined) row.email = patch.email;
+  if (patch.role !== undefined) row.role = patch.role;
+  if (patch.pinHash !== undefined) row.pin_hash = patch.pinHash;
+  if (patch.isActive !== undefined) row.is_active = patch.isActive;
+  if (patch.permissionOverrides !== undefined) row.permission_overrides = patch.permissionOverrides;
+  if (patch.failedPinAttempts !== undefined) row.failed_pin_attempts = patch.failedPinAttempts;
+  if (patch.pinLockedUntil !== undefined) row.pin_locked_until = patch.pinLockedUntil;
+  if (patch.lastLoginAt !== undefined) row.last_login_at = patch.lastLoginAt;
+  return row;
+}
+
+export function mapStaffActivityLogFromRow(
+  row: StaffActivityLogRow
+): import('@/src/types').StaffActivityLog {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    staffId: row.staff_id ?? null,
+    staffName: typeof row.staff_name === 'string' ? row.staff_name : '',
+    staffRole: typeof row.staff_role === 'string' ? row.staff_role : '',
+    action: row.action,
+    resource: typeof row.resource === 'string' ? row.resource : '',
+    details:
+      row.details && typeof row.details === 'object' && !Array.isArray(row.details)
+        ? row.details
+        : {},
+    createdAt: row.created_at,
+  };
+}
+
+export function mapStaffActivityLogToInsertRow(
+  entry: Omit<import('@/src/types').StaffActivityLog, 'id' | 'createdAt'> & {
+    id?: string;
+    createdAt?: string;
+  }
+): Record<string, unknown> {
+  return {
+    ...(entry.id ? { id: entry.id } : {}),
+    restaurant_id: entry.restaurantId,
+    staff_id: entry.staffId ?? null,
+    staff_name: entry.staffName,
+    staff_role: entry.staffRole,
+    action: entry.action,
+    resource: entry.resource,
+    details: entry.details ?? {},
+    ...(entry.createdAt ? { created_at: entry.createdAt } : {}),
+  };
+}
+
+// ============================================================================
+// Module: Inventory Management, Recipe Costing (BOM) & Auto Stock Deduction
+// ============================================================================
+
+export interface InventoryItemRow {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  sku?: string | null;
+  category: string;
+  unit: string;
+  current_stock: number | string;
+  par_level: number | string;
+  unit_cost: number | string;
+  supplier_name?: string | null;
+  auto_86_menu_items?: boolean | null;
+  is_active?: boolean | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface MenuItemRecipeRow {
+  id: string;
+  restaurant_id: string;
+  menu_item_id: string;
+  inventory_item_id: string;
+  quantity_per_serving: number | string;
+  waste_factor_percent?: number | string | null;
+  updated_at?: string | null;
+}
+
+export interface InventoryTransactionRow {
+  id: string;
+  restaurant_id: string;
+  inventory_item_id: string;
+  order_id?: string | null;
+  tx_type: string;
+  quantity_delta: number | string;
+  stock_after: number | string;
+  unit_cost_snapshot?: number | string | null;
+  note?: string | null;
+  actor_name?: string | null;
+  created_at: string;
+}
+
+export function mapInventoryItemFromRow(
+  row: InventoryItemRow
+): import('@/src/types').InventoryItem {
+  const cat = row.category;
+  const category: import('@/src/types').InventoryCategory =
+    cat === 'produce' ||
+    cat === 'dairy' ||
+    cat === 'spices' ||
+    cat === 'protein' ||
+    cat === 'bakery' ||
+    cat === 'beverage' ||
+    cat === 'packaging' ||
+    cat === 'other'
+      ? cat
+      : 'other';
+  const u = row.unit;
+  const unit: import('@/src/types').InventoryUnit =
+    u === 'g' || u === 'kg' || u === 'ml' || u === 'l' || u === 'pcs' ? u : 'pcs';
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    name: row.name,
+    sku: typeof row.sku === 'string' ? row.sku : '',
+    category,
+    unit,
+    currentStock: Math.max(0, Number(row.current_stock ?? 0) || 0),
+    parLevel: Math.max(0, Number(row.par_level ?? 0) || 0),
+    unitCost: Math.max(0, Number(row.unit_cost ?? 0) || 0),
+    supplierName: typeof row.supplier_name === 'string' ? row.supplier_name : '',
+    auto86MenuItems: Boolean(row.auto_86_menu_items),
+    isActive: row.is_active !== false,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? row.created_at,
+  };
+}
+
+export function mapInventoryItemToInsertRow(
+  item: import('@/src/types').InventoryItem
+): Record<string, unknown> {
+  return {
+    id: item.id,
+    restaurant_id: item.restaurantId,
+    name: item.name,
+    sku: item.sku ?? '',
+    category: item.category,
+    unit: item.unit,
+    current_stock: Math.max(0, item.currentStock),
+    par_level: Math.max(0, item.parLevel),
+    unit_cost: Math.max(0, item.unitCost),
+    supplier_name: item.supplierName ?? '',
+    auto_86_menu_items: Boolean(item.auto86MenuItems),
+    is_active: item.isActive !== false,
+    created_at: item.createdAt,
+    updated_at: item.updatedAt,
+  };
+}
+
+export function mapInventoryItemPatchToRow(
+  patch: Partial<import('@/src/types').InventoryItem>
+): Record<string, unknown> {
+  const row: Record<string, unknown> = {
+    updated_at: patch.updatedAt ?? new Date().toISOString(),
+  };
+  if (patch.name !== undefined) row.name = patch.name;
+  if (patch.sku !== undefined) row.sku = patch.sku;
+  if (patch.category !== undefined) row.category = patch.category;
+  if (patch.unit !== undefined) row.unit = patch.unit;
+  if (patch.currentStock !== undefined) row.current_stock = Math.max(0, patch.currentStock);
+  if (patch.parLevel !== undefined) row.par_level = Math.max(0, patch.parLevel);
+  if (patch.unitCost !== undefined) row.unit_cost = Math.max(0, patch.unitCost);
+  if (patch.supplierName !== undefined) row.supplier_name = patch.supplierName;
+  if (patch.auto86MenuItems !== undefined) row.auto_86_menu_items = Boolean(patch.auto86MenuItems);
+  if (patch.isActive !== undefined) row.is_active = Boolean(patch.isActive);
+  return row;
+}
+
+export function mapMenuItemRecipeFromRow(
+  row: MenuItemRecipeRow
+): import('@/src/types').MenuItemRecipe {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    menuItemId: row.menu_item_id,
+    inventoryItemId: row.inventory_item_id,
+    quantityPerServing: Math.max(0, Number(row.quantity_per_serving ?? 0) || 0),
+    wasteFactorPercent: Math.max(0, Math.min(50, Number(row.waste_factor_percent ?? 0) || 0)),
+    updatedAt: row.updated_at ?? new Date().toISOString(),
+  };
+}
+
+export function mapMenuItemRecipeToInsertRow(
+  recipe: import('@/src/types').MenuItemRecipe
+): Record<string, unknown> {
+  return {
+    id: recipe.id,
+    restaurant_id: recipe.restaurantId,
+    menu_item_id: recipe.menuItemId,
+    inventory_item_id: recipe.inventoryItemId,
+    quantity_per_serving: Math.max(0, recipe.quantityPerServing),
+    waste_factor_percent: Math.max(0, Math.min(50, recipe.wasteFactorPercent)),
+    updated_at: recipe.updatedAt,
+  };
+}
+
+export function mapInventoryTransactionFromRow(
+  row: InventoryTransactionRow
+): import('@/src/types').InventoryTransaction {
+  const t = row.tx_type;
+  const txType: import('@/src/types').InventoryTxType =
+    t === 'purchase_restock' ||
+    t === 'order_deduction' ||
+    t === 'order_cancel_restore' ||
+    t === 'wastage' ||
+    t === 'manual_adjustment'
+      ? t
+      : 'manual_adjustment';
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    inventoryItemId: row.inventory_item_id,
+    orderId: row.order_id ?? null,
+    txType,
+    quantityDelta: Number(row.quantity_delta ?? 0) || 0,
+    stockAfter: Math.max(0, Number(row.stock_after ?? 0) || 0),
+    unitCostSnapshot: Math.max(0, Number(row.unit_cost_snapshot ?? 0) || 0),
+    note: typeof row.note === 'string' ? row.note : '',
+    actorName: typeof row.actor_name === 'string' ? row.actor_name : '',
+    createdAt: row.created_at,
+  };
+}
+
+export function mapInventoryTransactionToInsertRow(
+  tx: import('@/src/types').InventoryTransaction
+): Record<string, unknown> {
+  return {
+    id: tx.id,
+    restaurant_id: tx.restaurantId,
+    inventory_item_id: tx.inventoryItemId,
+    order_id: tx.orderId ?? null,
+    tx_type: tx.txType,
+    quantity_delta: tx.quantityDelta,
+    stock_after: Math.max(0, tx.stockAfter),
+    unit_cost_snapshot: Math.max(0, tx.unitCostSnapshot),
+    note: tx.note ?? '',
+    actor_name: tx.actorName ?? '',
+    created_at: tx.createdAt,
+  };
+}
+
+// ============================================================================
+// Module: Analytics, Expense Tracking & Profit & Loss (P&L) Dashboard
+// ============================================================================
+
+export interface RestaurantExpenseRow {
+  id: string;
+  restaurant_id: string;
+  title: string;
+  category: string;
+  amount: number | string;
+  expense_date: string;
+  payment_method?: string | null;
+  is_recurring_monthly?: boolean | null;
+  vendor_name?: string | null;
+  note?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export function mapRestaurantExpenseFromRow(
+  row: RestaurantExpenseRow
+): import('@/src/types').RestaurantExpense {
+  const c = row.category;
+  const category: import('@/src/types').ExpenseCategory =
+    c === 'rent' ||
+    c === 'salaries' ||
+    c === 'utilities' ||
+    c === 'ingredients_direct' ||
+    c === 'packaging' ||
+    c === 'marketing' ||
+    c === 'maintenance' ||
+    c === 'software' ||
+    c === 'delivery_payout' ||
+    c === 'misc'
+      ? c
+      : 'misc';
+  const pm = row.payment_method;
+  const paymentMethod: import('@/src/types').ExpensePaymentMethod =
+    pm === 'cash' || pm === 'upi' || pm === 'card' || pm === 'bank_transfer'
+      ? pm
+      : 'bank_transfer';
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    title: typeof row.title === 'string' ? row.title : '',
+    category,
+    amount: Math.max(0, Number(row.amount ?? 0) || 0),
+    expenseDate:
+      typeof row.expense_date === 'string'
+        ? row.expense_date.slice(0, 10)
+        : new Date().toISOString().slice(0, 10),
+    paymentMethod,
+    isRecurringMonthly: Boolean(row.is_recurring_monthly),
+    vendorName: typeof row.vendor_name === 'string' ? row.vendor_name : '',
+    note: typeof row.note === 'string' ? row.note : '',
+    createdBy: typeof row.created_by === 'string' ? row.created_by : '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? row.created_at,
+  };
+}
+
+export function mapRestaurantExpenseToInsertRow(
+  expense: import('@/src/types').RestaurantExpense
+): Record<string, unknown> {
+  return {
+    id: expense.id,
+    restaurant_id: expense.restaurantId,
+    title: expense.title,
+    category: expense.category,
+    amount: expense.amount,
+    expense_date: expense.expenseDate,
+    payment_method: expense.paymentMethod,
+    is_recurring_monthly: Boolean(expense.isRecurringMonthly),
+    vendor_name: expense.vendorName ?? '',
+    note: expense.note ?? '',
+    created_by: expense.createdBy ?? '',
+    created_at: expense.createdAt,
+    updated_at: expense.updatedAt,
+  };
+}
+
+export function mapRestaurantExpensePatchToRow(
+  patch: Partial<import('@/src/types').RestaurantExpense>
+): Record<string, unknown> {
+  const row: Record<string, unknown> = {
+    updated_at: patch.updatedAt ?? new Date().toISOString(),
+  };
+  if (patch.title !== undefined) row.title = patch.title;
+  if (patch.category !== undefined) row.category = patch.category;
+  if (patch.amount !== undefined) row.amount = patch.amount;
+  if (patch.expenseDate !== undefined) row.expense_date = patch.expenseDate;
+  if (patch.paymentMethod !== undefined) row.payment_method = patch.paymentMethod;
+  if (patch.isRecurringMonthly !== undefined) {
+    row.is_recurring_monthly = Boolean(patch.isRecurringMonthly);
+  }
+  if (patch.vendorName !== undefined) row.vendor_name = patch.vendorName;
+  if (patch.note !== undefined) row.note = patch.note;
+  return row;
 }
 
 

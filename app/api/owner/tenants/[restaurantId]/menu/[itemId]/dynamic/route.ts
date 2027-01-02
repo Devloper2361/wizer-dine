@@ -11,6 +11,7 @@ import {
   readServerSupabaseConfig,
 } from '@/src/lib/featureGuard';
 import { sanitizeText } from '@/src/lib/security';
+import { assertStaffShiftPermission } from '@/src/lib/staffRbac';
 import {
   mapMenuItemFromRow,
   mapMenuItemPatchToRow,
@@ -43,6 +44,11 @@ export async function PATCH(
   if (!featureGate.allowed) {
     return featureGate.response;
   }
+
+  const shiftGuard = await assertStaffShiftPermission(req, restaurantId, 'menu:edit', {
+    resource: `menu:${itemId}:dynamic`,
+  });
+  if (!shiftGuard.allowed) return shiftGuard.response;
 
   let rawBody: unknown;
   try {
