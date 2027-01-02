@@ -34,6 +34,8 @@ export const STAFF_PERMISSIONS: readonly StaffPermission[] = [
   'expenses:manage',
   'settings:edit',
   'staff:manage',
+  'reservations:view',
+  'reservations:manage',
   'tables:dinein_order',
   'billing:print',
 ] as const;
@@ -64,6 +66,8 @@ export const STAFF_PERMISSION_LABELS: Record<
   'expenses:manage': { label: 'Manage Operating Expenses', group: 'Admin' },
   'settings:edit': { label: 'Store & Payment Settings', group: 'Admin' },
   'staff:manage': { label: 'Manage Staff & Roles', group: 'Admin' },
+  'reservations:view': { label: 'View Floor & Reservations', group: 'Operations' },
+  'reservations:manage': { label: 'Manage Bookings & Waitlist', group: 'Operations' },
 };
 
 export const STAFF_ROLE_META: Record<
@@ -131,6 +135,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, readonly StaffPermissio
     'expenses:manage',
     'settings:edit',
     'staff:manage',
+    'reservations:view',
+    'reservations:manage',
     'tables:dinein_order',
     'billing:print',
   ],
@@ -138,17 +144,25 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, readonly StaffPermissio
     'orders:view',
     'orders:manage',
     'pos:use',
+    'reservations:view',
     'billing:print',
     'tables:dinein_order',
   ],
   chef: ['orders:view', 'kds:use', 'inventory:view'],
-  waiter: ['orders:view', 'tables:dinein_order', 'billing:print'],
+  waiter: [
+    'orders:view',
+    'reservations:view',
+    'reservations:manage',
+    'tables:dinein_order',
+    'billing:print',
+  ],
 };
 
 export const OWNER_TAB_REQUIRED_PERMISSION: Record<OwnerTab, StaffPermission> = {
   pos: 'pos:use',
   orders: 'orders:view',
   kds: 'kds:use',
+  reservations: 'reservations:view',
   menu: 'menu:edit',
   inventory: 'inventory:view',
   analytics: 'analytics:view',
@@ -333,7 +347,7 @@ export function getFirstAllowedOwnerTab(
     return preferred;
   }
   const orderedTabs: OwnerTab[] = [
-    'kds', 'pos', 'orders', 'inventory', 'qr_posters', 'menu', 'coupons', 'crm', 'analytics', 'settings', 'staff',
+    'kds', 'reservations', 'pos', 'orders', 'inventory', 'qr_posters', 'menu', 'coupons', 'crm', 'analytics', 'settings', 'staff',
   ];
   for (const tab of orderedTabs) {
     if (perms.includes(OWNER_TAB_REQUIRED_PERMISSION[tab])) return tab;

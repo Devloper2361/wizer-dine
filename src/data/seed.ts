@@ -5082,8 +5082,10 @@ export function createSeedData(): PlatformData {
       { id: 'camp_nb_1', restaurantId: 'rest_nizams_biryani', name: 'Weekend Dum Biryani Recall', targetSegment: 'at_risk', channel: 'whatsapp', couponCode: null, messageTemplate: 'Hi {name}, craving authentic Hyderabadi dum biryani at Nizam\'s Royal Biryani? Order direct for hot delivery.', recipientCount: 1, excludedOptOutCount: 0, createdBy: 'owner', createdAt: minsAgo(60 * 24 * 9) },
     ],
   };
-  return enrichSeedWithExpenses(
-    enrichSeedWithInventory(enrichSeedWithStaffRbac(enrichSeedWithKds(baseSeed)))
+  return enrichSeedWithFloorAndReservations(
+    enrichSeedWithExpenses(
+      enrichSeedWithInventory(enrichSeedWithStaffRbac(enrichSeedWithKds(baseSeed)))
+    )
   );
 }
 
@@ -5400,5 +5402,110 @@ function enrichSeedWithExpenses(data: PlatformData): PlatformData {
   ];
 
   return { ...data, restaurantExpenses };
+}
+
+function enrichSeedWithFloorAndReservations(data: PlatformData): PlatformData {
+  const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const todayIso = istNow.toISOString().slice(0, 10);
+  const shiftDays = (days: number) => {
+    const d = new Date(istNow.getTime() + days * 24 * 60 * 60 * 1000);
+    return d.toISOString().slice(0, 10);
+  };
+  const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const nowIso = new Date().toISOString();
+
+  const floorMeta: Record<
+    string,
+    {
+      section: string;
+      capacity: number;
+      shape: 'square' | 'round' | 'rect';
+      floorX: number;
+      floorY: number;
+      floorStatus: 'available' | 'occupied' | 'reserved' | 'cleaning' | 'blocked';
+      currentPartyName: string;
+      seatedAt: string | null;
+    }
+  > = {
+    tbl_sr_1: { section: 'Main Hall', capacity: 2, shape: 'square', floorX: 0, floorY: 0, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_sr_2: { section: 'Main Hall', capacity: 4, shape: 'rect', floorX: 1, floorY: 0, floorStatus: 'occupied', currentPartyName: 'Aarav Kulkarni', seatedAt: minsAgo(38) },
+    tbl_sr_3: { section: 'Main Hall', capacity: 4, shape: 'round', floorX: 2, floorY: 0, floorStatus: 'reserved', currentPartyName: 'Priya Menon', seatedAt: null },
+    tbl_sr_4: { section: 'Rooftop', capacity: 6, shape: 'rect', floorX: 0, floorY: 1, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_sr_5: { section: 'Rooftop', capacity: 2, shape: 'round', floorX: 1, floorY: 1, floorStatus: 'cleaning', currentPartyName: '', seatedAt: null },
+    tbl_sr_6: { section: 'AC Lounge', capacity: 8, shape: 'rect', floorX: 2, floorY: 1, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_bc_1: { section: 'Indoor Bar', capacity: 2, shape: 'round', floorX: 0, floorY: 0, floorStatus: 'occupied', currentPartyName: 'Siddharth Rao', seatedAt: minsAgo(25) },
+    tbl_bc_2: { section: 'Indoor Bar', capacity: 2, shape: 'square', floorX: 1, floorY: 0, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_bc_3: { section: 'Patio', capacity: 4, shape: 'round', floorX: 2, floorY: 0, floorStatus: 'reserved', currentPartyName: 'Nandini Desai', seatedAt: null },
+    tbl_bc_4: { section: 'Patio', capacity: 4, shape: 'rect', floorX: 0, floorY: 1, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_bc_5: { section: 'Mezzanine', capacity: 6, shape: 'rect', floorX: 1, floorY: 1, floorStatus: 'cleaning', currentPartyName: '', seatedAt: null },
+    tbl_bc_6: { section: 'Mezzanine', capacity: 8, shape: 'rect', floorX: 2, floorY: 1, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_nb_1: { section: 'Main Hall', capacity: 4, shape: 'square', floorX: 0, floorY: 0, floorStatus: 'occupied', currentPartyName: 'Harshvardhan Reddy', seatedAt: minsAgo(42) },
+    tbl_nb_2: { section: 'Main Hall', capacity: 4, shape: 'square', floorX: 1, floorY: 0, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_nb_3: { section: 'Family Room', capacity: 6, shape: 'rect', floorX: 2, floorY: 0, floorStatus: 'reserved', currentPartyName: 'Mirza Family', seatedAt: null },
+    tbl_nb_4: { section: 'Family Room', capacity: 8, shape: 'rect', floorX: 0, floorY: 1, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_nb_5: { section: 'Courtyard', capacity: 2, shape: 'round', floorX: 1, floorY: 1, floorStatus: 'available', currentPartyName: '', seatedAt: null },
+    tbl_nb_6: { section: 'Courtyard', capacity: 4, shape: 'round', floorX: 2, floorY: 1, floorStatus: 'blocked', currentPartyName: '', seatedAt: null },
+  };
+
+  const tables = (data.tables ?? []).map((t) => {
+    const meta = floorMeta[t.id];
+    if (!meta) return t;
+    return {
+      ...t,
+      section: meta.section,
+      capacity: meta.capacity,
+      shape: meta.shape,
+      floorX: meta.floorX,
+      floorY: meta.floorY,
+      floorStatus: meta.floorStatus,
+      currentPartyName: meta.currentPartyName,
+      seatedAt: meta.seatedAt,
+    };
+  });
+
+  const restaurants = data.restaurants.map((r) => ({
+    ...r,
+    reservationsEnabled: r.reservationsEnabled ?? true,
+    reservationSlotMinutes: r.reservationSlotMinutes ?? 30,
+    reservationAvgTurnMinutes: r.reservationAvgTurnMinutes ?? 75,
+    reservationOpenTime: r.reservationOpenTime ?? '11:30',
+    reservationCloseTime: r.reservationCloseTime ?? '22:30',
+    reservationMaxPartySize: r.reservationMaxPartySize ?? 12,
+    reservationAdvanceDays: r.reservationAdvanceDays ?? 14,
+    reservationAutoConfirm: r.reservationAutoConfirm ?? true,
+  }));
+
+  const tableReservations: NonNullable<PlatformData['tableReservations']> = [
+    { id: 'res_sr_1', restaurantId: 'rest_spice_route', tableId: 'tbl_sr_2', bookingCode: 'TR-SR1A', customerName: 'Aarav Kulkarni', customerPhone: '9845091001', partySize: 4, reservationDate: todayIso, slotTime: '19:00', durationMinutes: 75, seatingPreference: 'Main Hall', occasion: 'family', specialRequest: 'Corner booth near AC', status: 'seated', source: 'online', lookupTokenHash: '', assignedBy: 'Deepak Nair', seatedAt: minsAgo(38), cancelledAt: null, createdAt: minsAgo(180), updatedAt: minsAgo(38) },
+    { id: 'res_sr_2', restaurantId: 'rest_spice_route', tableId: 'tbl_sr_3', bookingCode: 'TR-SR2B', customerName: 'Priya Menon', customerPhone: '9845091002', partySize: 4, reservationDate: todayIso, slotTime: '20:30', durationMinutes: 75, seatingPreference: 'Main Hall', occasion: 'birthday', specialRequest: 'Chocolate cake candle request', status: 'confirmed', source: 'online', lookupTokenHash: '', assignedBy: 'Meera Deshmukh', seatedAt: null, cancelledAt: null, createdAt: minsAgo(140), updatedAt: minsAgo(120) },
+    { id: 'res_sr_3', restaurantId: 'rest_spice_route', tableId: 'tbl_sr_4', bookingCode: 'TR-SR3C', customerName: 'Raghav Bhat', customerPhone: '9845091003', partySize: 6, reservationDate: todayIso, slotTime: '21:00', durationMinutes: 90, seatingPreference: 'Rooftop', occasion: 'business', specialRequest: 'Quiet table for client dinner', status: 'confirmed', source: 'phone', lookupTokenHash: '', assignedBy: 'Vikram Rao', seatedAt: null, cancelledAt: null, createdAt: minsAgo(90), updatedAt: minsAgo(90) },
+    { id: 'res_sr_4', restaurantId: 'rest_spice_route', tableId: 'tbl_sr_1', bookingCode: 'TR-SR4D', customerName: 'Kavya Iyer', customerPhone: '9845091004', partySize: 2, reservationDate: todayIso, slotTime: '19:30', durationMinutes: 60, seatingPreference: 'Main Hall', occasion: 'anniversary', specialRequest: 'Window seating if possible', status: 'pending', source: 'online', lookupTokenHash: '', assignedBy: '', seatedAt: null, cancelledAt: null, createdAt: minsAgo(25), updatedAt: minsAgo(25) },
+    { id: 'res_sr_5', restaurantId: 'rest_spice_route', tableId: 'tbl_sr_6', bookingCode: 'TR-SR5E', customerName: 'Nikhil Sharma', customerPhone: '9845091005', partySize: 7, reservationDate: shiftDays(1), slotTime: '20:00', durationMinutes: 90, seatingPreference: 'AC Lounge', occasion: 'family', specialRequest: 'High chair for toddler', status: 'confirmed', source: 'online', lookupTokenHash: '', assignedBy: 'Meera Deshmukh', seatedAt: null, cancelledAt: null, createdAt: minsAgo(320), updatedAt: minsAgo(300) },
+    { id: 'res_sr_6', restaurantId: 'rest_spice_route', tableId: 'tbl_sr_4', bookingCode: 'TR-SR6F', customerName: 'Tanvi Deshpande', customerPhone: '9845091006', partySize: 5, reservationDate: shiftDays(-1), slotTime: '20:00', durationMinutes: 75, seatingPreference: 'Rooftop', occasion: '', specialRequest: '', status: 'completed', source: 'online', lookupTokenHash: '', assignedBy: 'Deepak Nair', seatedAt: minsAgo(60 * 24), cancelledAt: null, createdAt: minsAgo(60 * 28), updatedAt: minsAgo(60 * 22) },
+    { id: 'res_bc_1', restaurantId: 'rest_brew_crumb', tableId: 'tbl_bc_1', bookingCode: 'TR-BC1A', customerName: 'Siddharth Rao', customerPhone: '9820092001', partySize: 2, reservationDate: todayIso, slotTime: '18:30', durationMinutes: 60, seatingPreference: 'Indoor Bar', occasion: 'business', specialRequest: 'Power outlet seat', status: 'seated', source: 'walk_in', lookupTokenHash: '', assignedBy: 'Kabir Malhotra', seatedAt: minsAgo(25), cancelledAt: null, createdAt: minsAgo(30), updatedAt: minsAgo(25) },
+    { id: 'res_bc_2', restaurantId: 'rest_brew_crumb', tableId: 'tbl_bc_3', bookingCode: 'TR-BC2B', customerName: 'Nandini Desai', customerPhone: '9820092002', partySize: 4, reservationDate: todayIso, slotTime: '19:30', durationMinutes: 75, seatingPreference: 'Patio', occasion: 'birthday', specialRequest: 'Outdoor fairy light table', status: 'confirmed', source: 'online', lookupTokenHash: '', assignedBy: 'Ananya Kapoor', seatedAt: null, cancelledAt: null, createdAt: minsAgo(150), updatedAt: minsAgo(140) },
+    { id: 'res_bc_3', restaurantId: 'rest_brew_crumb', tableId: 'tbl_bc_4', bookingCode: 'TR-BC3C', customerName: 'Rhea Kapoor', customerPhone: '9820092003', partySize: 3, reservationDate: todayIso, slotTime: '20:30', durationMinutes: 75, seatingPreference: 'Patio', occasion: '', specialRequest: 'Oat milk latte pre-note', status: 'pending', source: 'online', lookupTokenHash: '', assignedBy: '', seatedAt: null, cancelledAt: null, createdAt: minsAgo(20), updatedAt: minsAgo(20) },
+    { id: 'res_bc_4', restaurantId: 'rest_brew_crumb', tableId: 'tbl_bc_6', bookingCode: 'TR-BC4D', customerName: 'Devansh Shah', customerPhone: '9820092004', partySize: 6, reservationDate: shiftDays(1), slotTime: '12:30', durationMinutes: 75, seatingPreference: 'Mezzanine', occasion: 'business', specialRequest: 'Team brunch meeting', status: 'confirmed', source: 'phone', lookupTokenHash: '', assignedBy: 'Kabir Malhotra', seatedAt: null, cancelledAt: null, createdAt: minsAgo(200), updatedAt: minsAgo(200) },
+    { id: 'res_bc_5', restaurantId: 'rest_brew_crumb', tableId: 'tbl_bc_5', bookingCode: 'TR-BC5E', customerName: 'Isha Nair', customerPhone: '9820092005', partySize: 5, reservationDate: shiftDays(-1), slotTime: '17:30', durationMinutes: 75, seatingPreference: 'Mezzanine', occasion: 'family', specialRequest: '', status: 'completed', source: 'online', lookupTokenHash: '', assignedBy: 'Kabir Malhotra', seatedAt: minsAgo(60 * 24), cancelledAt: null, createdAt: minsAgo(60 * 29), updatedAt: minsAgo(60 * 22) },
+    { id: 'res_nb_1', restaurantId: 'rest_nizams_biryani', tableId: 'tbl_nb_1', bookingCode: 'TR-NB1A', customerName: 'Harshvardhan Reddy', customerPhone: '9849093001', partySize: 4, reservationDate: todayIso, slotTime: '19:00', durationMinutes: 75, seatingPreference: 'Main Hall', occasion: 'family', specialRequest: 'Extra mirchi ka salan', status: 'seated', source: 'online', lookupTokenHash: '', assignedBy: 'Zoya Mirza', seatedAt: minsAgo(42), cancelledAt: null, createdAt: minsAgo(160), updatedAt: minsAgo(42) },
+    { id: 'res_nb_2', restaurantId: 'rest_nizams_biryani', tableId: 'tbl_nb_3', bookingCode: 'TR-NB2B', customerName: 'Mirza Family', customerPhone: '9849093002', partySize: 6, reservationDate: todayIso, slotTime: '20:30', durationMinutes: 90, seatingPreference: 'Family Room', occasion: 'anniversary', specialRequest: 'Traditional dum handi service', status: 'confirmed', source: 'phone', lookupTokenHash: '', assignedBy: 'Farhan Siddiqui', seatedAt: null, cancelledAt: null, createdAt: minsAgo(110), updatedAt: minsAgo(110) },
+    { id: 'res_nb_3', restaurantId: 'rest_nizams_biryani', tableId: 'tbl_nb_4', bookingCode: 'TR-NB3C', customerName: 'Sandeep Varma', customerPhone: '9849093003', partySize: 8, reservationDate: todayIso, slotTime: '21:15', durationMinutes: 90, seatingPreference: 'Family Room', occasion: 'business', specialRequest: 'Group dinner platter', status: 'pending', source: 'online', lookupTokenHash: '', assignedBy: '', seatedAt: null, cancelledAt: null, createdAt: minsAgo(18), updatedAt: minsAgo(18) },
+    { id: 'res_nb_4', restaurantId: 'rest_nizams_biryani', tableId: 'tbl_nb_2', bookingCode: 'TR-NB4D', customerName: 'Anjali Rao', customerPhone: '9849093004', partySize: 3, reservationDate: shiftDays(1), slotTime: '13:00', durationMinutes: 75, seatingPreference: 'Main Hall', occasion: '', specialRequest: '', status: 'confirmed', source: 'online', lookupTokenHash: '', assignedBy: 'Zoya Mirza', seatedAt: null, cancelledAt: null, createdAt: minsAgo(240), updatedAt: minsAgo(240) },
+    { id: 'res_nb_5', restaurantId: 'rest_nizams_biryani', tableId: 'tbl_nb_5', bookingCode: 'TR-NB5E', customerName: 'Sameer Ali', customerPhone: '9849093005', partySize: 2, reservationDate: shiftDays(-1), slotTime: '20:00', durationMinutes: 60, seatingPreference: 'Courtyard', occasion: '', specialRequest: '', status: 'completed', source: 'online', lookupTokenHash: '', assignedBy: 'Zoya Mirza', seatedAt: minsAgo(60 * 24), cancelledAt: null, createdAt: minsAgo(60 * 27), updatedAt: minsAgo(60 * 22) },
+  ];
+
+  const walkinWaitlist: NonNullable<PlatformData['walkinWaitlist']> = [
+    { id: 'wl_sr_1', restaurantId: 'rest_spice_route', customerName: 'Shreya Joshi', customerPhone: '9845094001', partySize: 2, seatingPreference: 'Main Hall', quotedWaitMinutes: 10, positionNumber: 1, status: 'notified', assignedTableId: null, note: 'Prefers quiet corner', notifiedAt: minsAgo(3), seatedAt: null, createdAt: minsAgo(14), updatedAt: minsAgo(3) },
+    { id: 'wl_sr_2', restaurantId: 'rest_spice_route', customerName: 'Karthik Hegde', customerPhone: '9845094002', partySize: 4, seatingPreference: 'Rooftop', quotedWaitMinutes: 20, positionNumber: 2, status: 'waiting', assignedTableId: null, note: 'Happy to take AC Lounge if faster', notifiedAt: null, seatedAt: null, createdAt: minsAgo(9), updatedAt: minsAgo(9) },
+    { id: 'wl_sr_3', restaurantId: 'rest_spice_route', customerName: 'Pooja Verma', customerPhone: '9845094003', partySize: 5, seatingPreference: 'AC Lounge', quotedWaitMinutes: 30, positionNumber: 3, status: 'waiting', assignedTableId: null, note: 'Senior citizen in party', notifiedAt: null, seatedAt: null, createdAt: minsAgo(4), updatedAt: nowIso },
+    { id: 'wl_bc_1', restaurantId: 'rest_brew_crumb', customerName: 'Aditi Kulkarni', customerPhone: '9820095001', partySize: 2, seatingPreference: 'Patio', quotedWaitMinutes: 15, positionNumber: 1, status: 'notified', assignedTableId: null, note: 'Near plants please', notifiedAt: minsAgo(2), seatedAt: null, createdAt: minsAgo(12), updatedAt: minsAgo(2) },
+    { id: 'wl_bc_2', restaurantId: 'rest_brew_crumb', customerName: 'Rohan Mehta', customerPhone: '9820095002', partySize: 3, seatingPreference: 'Indoor Bar', quotedWaitMinutes: 20, positionNumber: 2, status: 'waiting', assignedTableId: null, note: 'Quick coffee & sandwich', notifiedAt: null, seatedAt: null, createdAt: minsAgo(8), updatedAt: minsAgo(8) },
+    { id: 'wl_bc_3', restaurantId: 'rest_brew_crumb', customerName: 'Maya Thomas', customerPhone: '9820095003', partySize: 4, seatingPreference: 'Mezzanine', quotedWaitMinutes: 25, positionNumber: 3, status: 'waiting', assignedTableId: null, note: 'Birthday pastry ordered', notifiedAt: null, seatedAt: null, createdAt: minsAgo(3), updatedAt: nowIso },
+    { id: 'wl_nb_1', restaurantId: 'rest_nizams_biryani', customerName: 'Vivek Naidu', customerPhone: '9849096001', partySize: 4, seatingPreference: 'Main Hall', quotedWaitMinutes: 15, positionNumber: 1, status: 'notified', assignedTableId: null, note: 'Ready for handi table', notifiedAt: minsAgo(4), seatedAt: null, createdAt: minsAgo(16), updatedAt: minsAgo(4) },
+    { id: 'wl_nb_2', restaurantId: 'rest_nizams_biryani', customerName: 'Farah Khan', customerPhone: '9849096002', partySize: 6, seatingPreference: 'Family Room', quotedWaitMinutes: 25, positionNumber: 2, status: 'waiting', assignedTableId: null, note: 'Need baby chair', notifiedAt: null, seatedAt: null, createdAt: minsAgo(10), updatedAt: minsAgo(10) },
+    { id: 'wl_nb_3', restaurantId: 'rest_nizams_biryani', customerName: 'Pranav Rao', customerPhone: '9849096003', partySize: 2, seatingPreference: 'Courtyard', quotedWaitMinutes: 10, positionNumber: 3, status: 'waiting', assignedTableId: null, note: 'Outdoor preferred', notifiedAt: null, seatedAt: null, createdAt: minsAgo(5), updatedAt: minsAgo(5) },
+  ];
+
+  return { ...data, restaurants, tables, tableReservations, walkinWaitlist };
 }
 

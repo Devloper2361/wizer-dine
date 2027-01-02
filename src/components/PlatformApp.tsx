@@ -701,6 +701,21 @@ export function PlatformApp({
     ).effective;
   }, [data, activeRestaurant]);
 
+  const activeReservationsResolution = useMemo(() => {
+    if (!data || !activeRestaurant) {
+      return { effective: true, blockedByDineIn: false };
+    }
+    const resolved = resolveEffectiveFeature(
+      'table_reservations',
+      activeRestaurant.planTier,
+      overridesArrayToMap(data.tenantFeatureOverrides, activeRestaurant.id)
+    );
+    return {
+      effective: resolved.effective,
+      blockedByDineIn: Boolean(resolved.blockedBy?.includes('channel_qr_dinein')),
+    };
+  }, [data, activeRestaurant]);
+
   if (loadError) {
     return (
       <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center p-6">
@@ -1608,6 +1623,8 @@ export function PlatformApp({
                   inventoryEnabled={activeInventoryEnabled}
                   analyticsEnabled={activeAnalyticsEnabled}
                   analyticsExportEnabled={activeAnalyticsExportEnabled}
+                  reservationsEnabled={activeReservationsResolution.effective}
+                  reservationsBlockedByDineIn={activeReservationsResolution.blockedByDineIn}
                   authToken={session?.access_token ?? null}
                   onKdsAction={handleKdsAction}
                   onSaveKdsSettings={handleSaveKdsSettings}
@@ -1674,6 +1691,7 @@ export function PlatformApp({
                 couponsAutoDiscountsEnabled={activeCouponsAutoDiscountsEnabled}
                 feedbackShieldEnabled={activeFeedbackShieldEnabled}
                 crmCustomerDbEnabled={activeCrmCustomerDbEnabled}
+                reservationsEnabled={activeReservationsResolution.effective}
                 initialTableToken={
                   initialSlug && activeRestaurant.slug === initialSlug
                     ? initialTableToken

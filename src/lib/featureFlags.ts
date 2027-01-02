@@ -69,6 +69,7 @@ export type FeatureKey =
   | 'channel_takeaway'
   | 'channel_qr_dinein'
   | 'channel_dinein_pin'
+  | 'table_reservations'
   | 'menu_dynamic'
   | 'menu_variants_addons'
   | 'seo_menu_engine'
@@ -292,6 +293,15 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
     module: 'storefront',
     label: 'Daily Dine-In Security PIN',
     description: 'Optional rotatable 4-digit PIN required for dine-in table checkout.',
+    parentKey: 'channel_qr_dinein',
+    dependsOn: ['channel_qr_dinein'],
+    defaultPlans: GROWTH_UP,
+  },
+  {
+    key: 'table_reservations',
+    module: 'storefront',
+    label: 'Table Reservations & Waitlist',
+    description: 'Overlap-safe online table bookings, walk-in waitlist quotes, and live floor seating map.',
     parentKey: 'channel_qr_dinein',
     dependsOn: ['channel_qr_dinein'],
     defaultPlans: GROWTH_UP,

@@ -3516,4 +3516,238 @@ create policy "restaurant_expenses_manage_owner_manager"
     or public.is_tenant_owner_or_manager(restaurant_id)
   );
 
+-- ============================================================================
+-- Module: Table Reservations, Walk-In Waitlist & Live Floor Map
+-- ============================================================================
+
+alter table public.restaurants
+  add column if not exists reservations_enabled boolean not null default true,
+  add column if not exists reservation_slot_minutes integer not null default 30,
+  add column if not exists reservation_avg_turn_minutes integer not null default 75,
+  add column if not exists reservation_open_time text not null default '11:30',
+  add column if not exists reservation_close_time text not null default '22:30',
+  add column if not exists reservation_max_party_size integer not null default 12,
+  add column if not exists reservation_advance_days integer not null default 14,
+  add column if not exists reservation_auto_confirm boolean not null default true;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'chk_restaurants_reservation_slot_minutes'
+  ) then
+    alter table public.restaurants
+      add constraint chk_restaurants_reservation_slot_minutes
+      check (reservation_slot_minutes in (15, 30, 45, 60));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'chk_restaurants_reservation_avg_turn'
+  ) then
+    alter table public.restaurants
+      add constraint chk_restaurants_reservation_avg_turn
+      check (reservation_avg_turn_minutes between 30 and 240);
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'chk_restaurants_reservation_max_party'
+  ) then
+    alter table public.restaurants
+      add constraint chk_restaurants_reservation_max_party
+      check (reservation_max_party_size between 2 and 40);
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'chk_restaurants_reservation_advance_days'
+  ) then
+    alter table public.restaurants
+      add constraint chk_restaurants_reservation_advance_days
+      check (reservation_advance_days between 1 and 90);
+  end if;
+end $$;
+
+alter table public.restaurant_tables
+  add column if not exists section text not null default 'Main Hall',
+  add column if not exists capacity integer not null default 4,
+  add column if not exists shape text not null default 'square',
+  add column if not exists floor_x integer not null default 0,
+  add column if not exists floor_y integer not null default 0,
+  add column if not exists floor_status text not null default 'available',
+  add column if not exists current_party_name text not null default '',
+  add column if not exists seated_at timestamptz;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'chk_restaurant_tables_capacity'
+  ) then
+    alter table public.restaurant_tables
+      add constraint chk_restaurant_tables_capacity
+      check (capacity between 1 and 24);
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'chk_restaurant_tables_shape'
+  ) then
+    alter table public.restaurant_tables
+      add constraint chk_restaurant_tables_shape
+      check (shape in ('square', 'round', 'rect'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'chk_restaurant_tables_floor_status'
+  ) then
+    alter table public.restaurant_tables
+      add constraint chk_restaurant_tables_floor_status
+      check (floor_status in ('available', 'occupied', 'reserved', 'cleaning', 'blocked'));
+  end if;
+end $$;
+
+create table if not exists public.table_reservations (
+  id text primary key default ('res_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  table_id text references public.restaurant_tables(id) on delete set null,
+  booking_code text not null,
+  customer_name text not null,
+  customer_phone text not null,
+  party_size integer not null check (party_size between 1 and 40),
+  reservation_date date not null,
+  slot_time text not null,
+  duration_minutes integer not null default 75 check (duration_minutes between 30 and 240),
+  seating_preference text not null default '',
+  occasion text not null default '' check (
+    occasion in ('', 'birthday', 'anniversary', 'business', 'family')
+  ),
+  special_request text not null default '',
+  status text not null default 'confirmed' check (
+    status in ('pending', 'confirmed', 'seated', 'completed', 'cancelled', 'no_show')
+  ),
+  source text not null default 'online' check (
+    source in ('online', 'walk_in', 'phone')
+  ),
+  lookup_token_hash text not null default '',
+  assigned_by text not null default '',
+  seated_at timestamptz,
+  cancelled_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_table_reservations_tenant_date_slot
+  on public.table_reservations (restaurant_id, reservation_date, slot_time);
+
+create index if not exists idx_table_reservations_tenant_booking_code
+  on public.table_reservations (restaurant_id, booking_code);
+
+create table if not exists public.walkin_waitlist (
+  id text primary key default ('wl_' || replace(gen_random_uuid()::text, '-', '')),
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  customer_name text not null,
+  customer_phone text not null,
+  party_size integer not null check (party_size between 1 and 40),
+  seating_preference text not null default '',
+  quoted_wait_minutes integer not null default 15 check (quoted_wait_minutes between 0 and 240),
+  position_number integer not null default 1 check (position_number >= 1),
+  status text not null default 'waiting' check (
+    status in ('waiting', 'notified', 'seated', 'cancelled', 'no_show')
+  ),
+  assigned_table_id text references public.restaurant_tables(id) on delete set null,
+  note text not null default '',
+  notified_at timestamptz,
+  seated_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_walkin_waitlist_tenant_status
+  on public.walkin_waitlist (restaurant_id, status, position_number);
+
+alter table public.table_reservations enable row level security;
+alter table public.walkin_waitlist enable row level security;
+
+revoke all on table public.table_reservations from public, anon;
+revoke all on table public.walkin_waitlist from public, anon;
+grant select, insert, update, delete on table public.table_reservations to authenticated;
+grant select, insert, update, delete on table public.walkin_waitlist to authenticated;
+
+drop policy if exists "table_reservations_select_staff" on public.table_reservations;
+create policy "table_reservations_select_staff"
+  on public.table_reservations for select
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.staff_members sm
+      where sm.restaurant_id = table_reservations.restaurant_id
+        and sm.user_id = auth.uid()
+        and sm.is_active = true
+        and sm.role in ('owner', 'manager', 'waiter', 'cashier')
+    )
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+drop policy if exists "table_reservations_write_staff" on public.table_reservations;
+create policy "table_reservations_write_staff"
+  on public.table_reservations for all
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.staff_members sm
+      where sm.restaurant_id = table_reservations.restaurant_id
+        and sm.user_id = auth.uid()
+        and sm.is_active = true
+        and sm.role in ('owner', 'manager', 'waiter')
+    )
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  )
+  with check (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.staff_members sm
+      where sm.restaurant_id = table_reservations.restaurant_id
+        and sm.user_id = auth.uid()
+        and sm.is_active = true
+        and sm.role in ('owner', 'manager', 'waiter')
+    )
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+drop policy if exists "walkin_waitlist_select_staff" on public.walkin_waitlist;
+create policy "walkin_waitlist_select_staff"
+  on public.walkin_waitlist for select
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.staff_members sm
+      where sm.restaurant_id = walkin_waitlist.restaurant_id
+        and sm.user_id = auth.uid()
+        and sm.is_active = true
+        and sm.role in ('owner', 'manager', 'waiter', 'cashier')
+    )
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
+drop policy if exists "walkin_waitlist_write_staff" on public.walkin_waitlist;
+create policy "walkin_waitlist_write_staff"
+  on public.walkin_waitlist for all
+  to authenticated
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.staff_members sm
+      where sm.restaurant_id = walkin_waitlist.restaurant_id
+        and sm.user_id = auth.uid()
+        and sm.is_active = true
+        and sm.role in ('owner', 'manager', 'waiter')
+    )
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  )
+  with check (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.staff_members sm
+      where sm.restaurant_id = walkin_waitlist.restaurant_id
+        and sm.user_id = auth.uid()
+        and sm.is_active = true
+        and sm.role in ('owner', 'manager', 'waiter')
+    )
+    or public.is_tenant_owner_or_manager(restaurant_id)
+  );
+
 

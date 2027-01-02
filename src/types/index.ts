@@ -156,6 +156,7 @@ export type OwnerTab =
   | 'pos'
   | 'orders'
   | 'kds'
+  | 'reservations'
   | 'menu'
   | 'inventory'
   | 'settings'
@@ -435,8 +436,20 @@ export interface Restaurant {
   kdsStations?: string[];
   kdsWarnMinutes?: number;
   kdsOverdueMinutes?: number;
+  reservationsEnabled?: boolean;
+  reservationSlotMinutes?: 15 | 30 | 45 | 60;
+  reservationAvgTurnMinutes?: number;
+  reservationOpenTime?: string;
+  reservationCloseTime?: string;
+  reservationMaxPartySize?: number;
+  reservationAdvanceDays?: number;
+  reservationAutoConfirm?: boolean;
   createdAt: string;
 }
+
+export type TableShape = 'square' | 'round' | 'rect';
+
+export type TableFloorStatus = 'available' | 'occupied' | 'reserved' | 'cleaning' | 'blocked';
 
 export interface RestaurantTable {
   id: string;
@@ -444,6 +457,14 @@ export interface RestaurantTable {
   tableNumber: string;
   qrToken: string;
   isActive: boolean;
+  section?: string;
+  capacity?: number;
+  shape?: TableShape;
+  floorX?: number;
+  floorY?: number;
+  floorStatus?: TableFloorStatus;
+  currentPartyName?: string;
+  seatedAt?: string | null;
   createdAt: string;
 }
 
@@ -758,6 +779,8 @@ export interface PlatformData {
   menuItemRecipes?: MenuItemRecipe[];
   inventoryTransactions?: InventoryTransaction[];
   restaurantExpenses?: RestaurantExpense[];
+  tableReservations?: TableReservation[];
+  walkinWaitlist?: WalkinWaitlistEntry[];
 }
 
 export type InventoryCategory =
@@ -899,6 +922,8 @@ export type StaffPermission =
   | 'expenses:manage'
   | 'settings:edit'
   | 'staff:manage'
+  | 'reservations:view'
+  | 'reservations:manage'
   | 'tables:dinein_order'
   | 'billing:print';
 
@@ -1113,3 +1138,96 @@ export type PnlDateRangeKey =
   | 'custom';
 
 export type MenuEngineeringQuadrant = 'star' | 'plowhorse' | 'puzzle' | 'dog';
+
+export type ReservationOccasion = '' | 'birthday' | 'anniversary' | 'business' | 'family';
+
+export type ReservationStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'seated'
+  | 'completed'
+  | 'cancelled'
+  | 'no_show';
+
+export type ReservationSource = 'online' | 'walk_in' | 'phone';
+
+export type WaitlistStatus = 'waiting' | 'notified' | 'seated' | 'cancelled' | 'no_show';
+
+export interface TableReservation {
+  id: string;
+  restaurantId: string;
+  tableId: string | null;
+  bookingCode: string;
+  customerName: string;
+  customerPhone: string;
+  partySize: number;
+  reservationDate: string;
+  slotTime: string;
+  durationMinutes: number;
+  seatingPreference: string;
+  occasion: ReservationOccasion;
+  specialRequest: string;
+  status: ReservationStatus;
+  source: ReservationSource;
+  lookupTokenHash: string;
+  assignedBy: string;
+  seatedAt?: string | null;
+  cancelledAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PublicTableReservation = Omit<TableReservation, 'lookupTokenHash'> & {
+  tableNumber?: string | null;
+  tableSection?: string | null;
+};
+
+export interface WalkinWaitlistEntry {
+  id: string;
+  restaurantId: string;
+  customerName: string;
+  customerPhone: string;
+  partySize: number;
+  seatingPreference: string;
+  quotedWaitMinutes: number;
+  positionNumber: number;
+  status: WaitlistStatus;
+  assignedTableId: string | null;
+  note: string;
+  notifiedAt?: string | null;
+  seatedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReservationSlotAvailability {
+  time: string;
+  available: boolean;
+  availableTablesCount: number;
+}
+
+export interface ReservationSettings {
+  reservationsEnabled: boolean;
+  reservationSlotMinutes: 15 | 30 | 45 | 60;
+  reservationAvgTurnMinutes: number;
+  reservationOpenTime: string;
+  reservationCloseTime: string;
+  reservationMaxPartySize: number;
+  reservationAdvanceDays: number;
+  reservationAutoConfirm: boolean;
+}
+
+export interface FloorSummary {
+  totalTables: number;
+  availableCount: number;
+  occupiedCount: number;
+  reservedCount: number;
+  cleaningCount: number;
+  blockedCount: number;
+  coversSeated: number;
+  pendingReservationsCount: number;
+  upcomingConfirmedCount: number;
+  waitingPartiesCount: number;
+  waitingCovers: number;
+  todayTotalCovers: number;
+}

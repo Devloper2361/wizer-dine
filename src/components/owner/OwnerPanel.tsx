@@ -24,6 +24,7 @@ import {
   KeyRound,
   Lock,
   Boxes,
+  CalendarDays,
 } from 'lucide-react';
 import { hexToRgba } from '@/src/lib/billing';
 import type { OrderTrackingPatch } from '@/src/lib/orderTracking';
@@ -40,6 +41,7 @@ import { CrmTab } from '@/src/components/owner/CrmTab';
 import { KdsTab } from '@/src/components/owner/KdsTab';
 import { StaffTab } from '@/src/components/owner/StaffTab';
 import { InventoryTab } from '@/src/components/owner/InventoryTab';
+import { ReservationsTab } from '@/src/components/owner/ReservationsTab';
 import { StaffPinPadModal } from '@/src/components/owner/StaffPinPadModal';
 import {
   CounterPosTab,
@@ -160,6 +162,8 @@ interface OwnerPanelProps {
   inventoryEnabled?: boolean;
   analyticsEnabled?: boolean;
   analyticsExportEnabled?: boolean;
+  reservationsEnabled?: boolean;
+  reservationsBlockedByDineIn?: boolean;
   authToken?: string | null;
   onKdsAction?: (
     orderId: string,
@@ -208,6 +212,8 @@ export function OwnerPanel({
   inventoryEnabled = true,
   analyticsEnabled = true,
   analyticsExportEnabled = true,
+  reservationsEnabled = true,
+  reservationsBlockedByDineIn = false,
   authToken = null,
   onKdsAction,
   onSaveKdsSettings,
@@ -532,6 +538,12 @@ export function OwnerPanel({
           o.status !== 'cancelled' &&
           o.status !== 'out_for_delivery'
       ).length,
+    },
+    {
+      id: 'reservations',
+      label: 'Floor & Bookings',
+      subtitle: 'Live floor map, reservations & walk-in waitlist',
+      icon: CalendarDays,
     },
     {
       id: 'menu',
@@ -1172,6 +1184,17 @@ export function OwnerPanel({
                 orders={orders}
                 analyticsEnabled={analyticsEnabled}
                 analyticsExportEnabled={analyticsExportEnabled}
+                activeShift={activeShift}
+                authToken={authToken}
+              />
+            )}
+
+            {activeTab === 'reservations' && (
+              <ReservationsTab
+                key={restaurant.id}
+                restaurant={restaurant}
+                reservationsEnabled={reservationsEnabled}
+                reservationsBlockedByDineIn={reservationsBlockedByDineIn}
                 activeShift={activeShift}
                 authToken={authToken}
               />

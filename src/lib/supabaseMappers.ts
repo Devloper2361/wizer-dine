@@ -133,6 +133,14 @@ export interface RestaurantRow {
   kds_stations?: string[] | null;
   kds_warn_minutes?: number | null;
   kds_overdue_minutes?: number | null;
+  reservations_enabled?: boolean | null;
+  reservation_slot_minutes?: number | null;
+  reservation_avg_turn_minutes?: number | null;
+  reservation_open_time?: string | null;
+  reservation_close_time?: string | null;
+  reservation_max_party_size?: number | null;
+  reservation_advance_days?: number | null;
+  reservation_auto_confirm?: boolean | null;
   created_at: string;
 }
 
@@ -151,6 +159,14 @@ export interface RestaurantTableRow {
   table_number: string;
   qr_token: string;
   is_active: boolean;
+  section?: string | null;
+  capacity?: number | null;
+  shape?: string | null;
+  floor_x?: number | null;
+  floor_y?: number | null;
+  floor_status?: string | null;
+  current_party_name?: string | null;
+  seated_at?: string | null;
   created_at: string;
 }
 
@@ -406,6 +422,31 @@ export function mapRestaurantFromRow(row: RestaurantRow): Restaurant {
       120,
       Math.max(2, Math.round(Number(row.kds_overdue_minutes ?? DEFAULT_KDS_OVERDUE_MINUTES) || DEFAULT_KDS_OVERDUE_MINUTES))
     ),
+    reservationsEnabled: row.reservations_enabled !== false,
+    reservationSlotMinutes: ([15, 30, 45, 60].includes(Number(row.reservation_slot_minutes))
+      ? Number(row.reservation_slot_minutes)
+      : 30) as 15 | 30 | 45 | 60,
+    reservationAvgTurnMinutes: Math.min(
+      240,
+      Math.max(30, Math.round(Number(row.reservation_avg_turn_minutes ?? 75) || 75))
+    ),
+    reservationOpenTime:
+      typeof row.reservation_open_time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(row.reservation_open_time.trim())
+        ? row.reservation_open_time.trim()
+        : '11:30',
+    reservationCloseTime:
+      typeof row.reservation_close_time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(row.reservation_close_time.trim())
+        ? row.reservation_close_time.trim()
+        : '22:30',
+    reservationMaxPartySize: Math.min(
+      40,
+      Math.max(2, Math.round(Number(row.reservation_max_party_size ?? 12) || 12))
+    ),
+    reservationAdvanceDays: Math.min(
+      90,
+      Math.max(1, Math.round(Number(row.reservation_advance_days ?? 14) || 14))
+    ),
+    reservationAutoConfirm: row.reservation_auto_confirm !== false,
     createdAt: row.created_at,
   };
 }
@@ -579,6 +620,39 @@ export function mapRestaurantPatchToRow(
     const n = Number(patch.kdsOverdueMinutes);
     if (Number.isFinite(n)) row.kds_overdue_minutes = Math.min(120, Math.max(2, Math.round(n)));
   }
+  if (patch.reservationsEnabled !== undefined) {
+    row.reservations_enabled = Boolean(patch.reservationsEnabled);
+  }
+  if (patch.reservationSlotMinutes !== undefined) {
+    row.reservation_slot_minutes = patch.reservationSlotMinutes;
+  }
+  if (patch.reservationAvgTurnMinutes !== undefined) {
+    const n = Number(patch.reservationAvgTurnMinutes);
+    if (Number.isFinite(n)) {
+      row.reservation_avg_turn_minutes = Math.min(240, Math.max(30, Math.round(n)));
+    }
+  }
+  if (patch.reservationOpenTime !== undefined) {
+    row.reservation_open_time = patch.reservationOpenTime;
+  }
+  if (patch.reservationCloseTime !== undefined) {
+    row.reservation_close_time = patch.reservationCloseTime;
+  }
+  if (patch.reservationMaxPartySize !== undefined) {
+    const n = Number(patch.reservationMaxPartySize);
+    if (Number.isFinite(n)) {
+      row.reservation_max_party_size = Math.min(40, Math.max(2, Math.round(n)));
+    }
+  }
+  if (patch.reservationAdvanceDays !== undefined) {
+    const n = Number(patch.reservationAdvanceDays);
+    if (Number.isFinite(n)) {
+      row.reservation_advance_days = Math.min(90, Math.max(1, Math.round(n)));
+    }
+  }
+  if (patch.reservationAutoConfirm !== undefined) {
+    row.reservation_auto_confirm = Boolean(patch.reservationAutoConfirm);
+  }
   return row;
 }
 
@@ -621,12 +695,28 @@ export function mapTenantFeatureOverrideFromRow(
 }
 
 export function mapRestaurantTableFromRow(row: RestaurantTableRow): RestaurantTable {
+  const shape = row.shape === 'round' || row.shape === 'rect' ? row.shape : 'square';
+  const floorStatus =
+    row.floor_status === 'occupied' ||
+    row.floor_status === 'reserved' ||
+    row.floor_status === 'cleaning' ||
+    row.floor_status === 'blocked'
+      ? row.floor_status
+      : 'available';
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
     tableNumber: row.table_number,
     qrToken: row.qr_token,
     isActive: Boolean(row.is_active),
+    section: typeof row.section === 'string' && row.section.trim() ? row.section.trim() : 'Main Hall',
+    capacity: Math.min(24, Math.max(1, Math.round(Number(row.capacity ?? 4) || 4))),
+    shape,
+    floorX: Math.min(20, Math.max(0, Math.round(Number(row.floor_x ?? 0) || 0))),
+    floorY: Math.min(20, Math.max(0, Math.round(Number(row.floor_y ?? 0) || 0))),
+    floorStatus,
+    currentPartyName: typeof row.current_party_name === 'string' ? row.current_party_name : '',
+    seatedAt: row.seated_at ?? null,
     createdAt: row.created_at,
   };
 }
@@ -1840,6 +1930,182 @@ export function mapRestaurantExpensePatchToRow(
   if (patch.vendorName !== undefined) row.vendor_name = patch.vendorName;
   if (patch.note !== undefined) row.note = patch.note;
   return row;
+}
+
+// ============================================================================
+// Module: Table Reservations, Walk-In Waitlist & Live Floor Map
+// ============================================================================
+
+export interface TableReservationRow {
+  id: string;
+  restaurant_id: string;
+  table_id?: string | null;
+  booking_code: string;
+  customer_name: string;
+  customer_phone: string;
+  party_size: number | string;
+  reservation_date: string;
+  slot_time: string;
+  duration_minutes?: number | string | null;
+  seating_preference?: string | null;
+  occasion?: string | null;
+  special_request?: string | null;
+  status: string;
+  source?: string | null;
+  lookup_token_hash?: string | null;
+  assigned_by?: string | null;
+  seated_at?: string | null;
+  cancelled_at?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export function mapTableReservationFromRow(
+  row: TableReservationRow
+): import('@/src/types').TableReservation {
+  const occ = row.occasion;
+  const occasion: import('@/src/types').ReservationOccasion =
+    occ === 'birthday' || occ === 'anniversary' || occ === 'business' || occ === 'family'
+      ? occ
+      : '';
+  const st = row.status;
+  const status: import('@/src/types').ReservationStatus =
+    st === 'pending' ||
+    st === 'confirmed' ||
+    st === 'seated' ||
+    st === 'completed' ||
+    st === 'cancelled' ||
+    st === 'no_show'
+      ? st
+      : 'confirmed';
+  const src = row.source;
+  const source: import('@/src/types').ReservationSource =
+    src === 'online' || src === 'walk_in' || src === 'phone' ? src : 'online';
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    tableId: row.table_id ?? null,
+    bookingCode: typeof row.booking_code === 'string' ? row.booking_code : '',
+    customerName: typeof row.customer_name === 'string' ? row.customer_name : '',
+    customerPhone: typeof row.customer_phone === 'string' ? row.customer_phone : '',
+    partySize: Math.max(1, Math.round(Number(row.party_size ?? 2) || 2)),
+    reservationDate:
+      typeof row.reservation_date === 'string'
+        ? row.reservation_date.slice(0, 10)
+        : new Date().toISOString().slice(0, 10),
+    slotTime: typeof row.slot_time === 'string' ? row.slot_time : '19:30',
+    durationMinutes: Math.max(30, Math.round(Number(row.duration_minutes ?? 75) || 75)),
+    seatingPreference: typeof row.seating_preference === 'string' ? row.seating_preference : '',
+    occasion,
+    specialRequest: typeof row.special_request === 'string' ? row.special_request : '',
+    status,
+    source,
+    lookupTokenHash: typeof row.lookup_token_hash === 'string' ? row.lookup_token_hash : '',
+    assignedBy: typeof row.assigned_by === 'string' ? row.assigned_by : '',
+    seatedAt: row.seated_at ?? null,
+    cancelledAt: row.cancelled_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? row.created_at,
+  };
+}
+
+export function mapTableReservationToInsertRow(
+  res: import('@/src/types').TableReservation
+): Record<string, unknown> {
+  return {
+    id: res.id,
+    restaurant_id: res.restaurantId,
+    table_id: res.tableId ?? null,
+    booking_code: res.bookingCode,
+    customer_name: res.customerName,
+    customer_phone: res.customerPhone,
+    party_size: res.partySize,
+    reservation_date: res.reservationDate,
+    slot_time: res.slotTime,
+    duration_minutes: res.durationMinutes,
+    seating_preference: res.seatingPreference ?? '',
+    occasion: res.occasion ?? '',
+    special_request: res.specialRequest ?? '',
+    status: res.status,
+    source: res.source,
+    lookup_token_hash: res.lookupTokenHash ?? '',
+    assigned_by: res.assignedBy ?? '',
+    seated_at: res.seatedAt ?? null,
+    cancelled_at: res.cancelledAt ?? null,
+    created_at: res.createdAt,
+    updated_at: res.updatedAt,
+  };
+}
+
+export interface WalkinWaitlistRow {
+  id: string;
+  restaurant_id: string;
+  customer_name: string;
+  customer_phone: string;
+  party_size: number | string;
+  seating_preference?: string | null;
+  quoted_wait_minutes?: number | string | null;
+  position_number?: number | string | null;
+  status: string;
+  assigned_table_id?: string | null;
+  note?: string | null;
+  notified_at?: string | null;
+  seated_at?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export function mapWalkinWaitlistFromRow(
+  row: WalkinWaitlistRow
+): import('@/src/types').WalkinWaitlistEntry {
+  const st = row.status;
+  const status: import('@/src/types').WaitlistStatus =
+    st === 'waiting' ||
+    st === 'notified' ||
+    st === 'seated' ||
+    st === 'cancelled' ||
+    st === 'no_show'
+      ? st
+      : 'waiting';
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    customerName: typeof row.customer_name === 'string' ? row.customer_name : '',
+    customerPhone: typeof row.customer_phone === 'string' ? row.customer_phone : '',
+    partySize: Math.max(1, Math.round(Number(row.party_size ?? 2) || 2)),
+    seatingPreference: typeof row.seating_preference === 'string' ? row.seating_preference : '',
+    quotedWaitMinutes: Math.max(0, Math.round(Number(row.quoted_wait_minutes ?? 15) || 0)),
+    positionNumber: Math.max(1, Math.round(Number(row.position_number ?? 1) || 1)),
+    status,
+    assignedTableId: row.assigned_table_id ?? null,
+    note: typeof row.note === 'string' ? row.note : '',
+    notifiedAt: row.notified_at ?? null,
+    seatedAt: row.seated_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? row.created_at,
+  };
+}
+
+export function mapWalkinWaitlistToInsertRow(
+  entry: import('@/src/types').WalkinWaitlistEntry
+): Record<string, unknown> {
+  return {
+    id: entry.id,
+    restaurant_id: entry.restaurantId,
+    customer_name: entry.customerName,
+    customer_phone: entry.customerPhone,
+    party_size: entry.partySize,
+    seating_preference: entry.seatingPreference ?? '',
+    quoted_wait_minutes: entry.quotedWaitMinutes,
+    position_number: entry.positionNumber,
+    status: entry.status,
+    assigned_table_id: entry.assignedTableId ?? null,
+    note: entry.note ?? '',
+    notified_at: entry.notifiedAt ?? null,
+    seated_at: entry.seatedAt ?? null,
+    created_at: entry.createdAt,
+    updated_at: entry.updatedAt,
+  };
 }
 
 

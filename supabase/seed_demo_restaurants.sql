@@ -3289,6 +3289,68 @@ INSERT INTO public.restaurant_expenses (
   ('exp_nb_7', 'rest_nizams_biryani', 'Google Search Local Ads', 'marketing', 3800.00, current_date - 1, 'card', false, 'Google Ads', 'Biryani near me campaign', 'Zoya Mirza')
 ON CONFLICT (id) DO NOTHING;
 
+-- ============================================================================
+-- Table Reservations, Walk-In Waitlist & Live Floor Map Demo Seed
+-- ============================================================================
+UPDATE public.restaurant_tables SET section = 'Main Hall', capacity = 2, shape = 'square', floor_x = 0, floor_y = 0, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_sr_1';
+UPDATE public.restaurant_tables SET section = 'Main Hall', capacity = 4, shape = 'rect', floor_x = 1, floor_y = 0, floor_status = 'occupied', current_party_name = 'Aarav Kulkarni', seated_at = now() - interval '38 minutes' WHERE id = 'tbl_sr_2';
+UPDATE public.restaurant_tables SET section = 'Main Hall', capacity = 4, shape = 'round', floor_x = 2, floor_y = 0, floor_status = 'reserved', current_party_name = 'Priya Menon', seated_at = NULL WHERE id = 'tbl_sr_3';
+UPDATE public.restaurant_tables SET section = 'Rooftop', capacity = 6, shape = 'rect', floor_x = 0, floor_y = 1, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_sr_4';
+UPDATE public.restaurant_tables SET section = 'Rooftop', capacity = 2, shape = 'round', floor_x = 1, floor_y = 1, floor_status = 'cleaning', current_party_name = '', seated_at = NULL WHERE id = 'tbl_sr_5';
+UPDATE public.restaurant_tables SET section = 'AC Lounge', capacity = 8, shape = 'rect', floor_x = 2, floor_y = 1, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_sr_6';
+
+UPDATE public.restaurant_tables SET section = 'Indoor Bar', capacity = 2, shape = 'round', floor_x = 0, floor_y = 0, floor_status = 'occupied', current_party_name = 'Siddharth Rao', seated_at = now() - interval '25 minutes' WHERE id = 'tbl_bc_1';
+UPDATE public.restaurant_tables SET section = 'Indoor Bar', capacity = 2, shape = 'square', floor_x = 1, floor_y = 0, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_bc_2';
+UPDATE public.restaurant_tables SET section = 'Patio', capacity = 4, shape = 'round', floor_x = 2, floor_y = 0, floor_status = 'reserved', current_party_name = 'Nandini Desai', seated_at = NULL WHERE id = 'tbl_bc_3';
+UPDATE public.restaurant_tables SET section = 'Patio', capacity = 4, shape = 'rect', floor_x = 0, floor_y = 1, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_bc_4';
+UPDATE public.restaurant_tables SET section = 'Mezzanine', capacity = 6, shape = 'rect', floor_x = 1, floor_y = 1, floor_status = 'cleaning', current_party_name = '', seated_at = NULL WHERE id = 'tbl_bc_5';
+UPDATE public.restaurant_tables SET section = 'Mezzanine', capacity = 8, shape = 'rect', floor_x = 2, floor_y = 1, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_bc_6';
+
+UPDATE public.restaurant_tables SET section = 'Main Hall', capacity = 4, shape = 'square', floor_x = 0, floor_y = 0, floor_status = 'occupied', current_party_name = 'Harshvardhan Reddy', seated_at = now() - interval '42 minutes' WHERE id = 'tbl_nb_1';
+UPDATE public.restaurant_tables SET section = 'Main Hall', capacity = 4, shape = 'square', floor_x = 1, floor_y = 0, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_nb_2';
+UPDATE public.restaurant_tables SET section = 'Family Room', capacity = 6, shape = 'rect', floor_x = 2, floor_y = 0, floor_status = 'reserved', current_party_name = 'Mirza Family', seated_at = NULL WHERE id = 'tbl_nb_3';
+UPDATE public.restaurant_tables SET section = 'Family Room', capacity = 8, shape = 'rect', floor_x = 0, floor_y = 1, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_nb_4';
+UPDATE public.restaurant_tables SET section = 'Courtyard', capacity = 2, shape = 'round', floor_x = 1, floor_y = 1, floor_status = 'available', current_party_name = '', seated_at = NULL WHERE id = 'tbl_nb_5';
+UPDATE public.restaurant_tables SET section = 'Courtyard', capacity = 4, shape = 'round', floor_x = 2, floor_y = 1, floor_status = 'blocked', current_party_name = '', seated_at = NULL WHERE id = 'tbl_nb_6';
+
+INSERT INTO public.table_reservations (
+  id, restaurant_id, table_id, booking_code, customer_name, customer_phone, party_size,
+  reservation_date, slot_time, duration_minutes, seating_preference, occasion, special_request,
+  status, source, lookup_token_hash, assigned_by, seated_at
+) VALUES
+  ('res_sr_1', 'rest_spice_route', 'tbl_sr_2', 'TR-SR1A', 'Aarav Kulkarni', '9845091001', 4, current_date, '19:00', 75, 'Main Hall', 'family', 'Corner booth near AC', 'seated', 'online', '', 'Deepak Nair', now() - interval '38 minutes'),
+  ('res_sr_2', 'rest_spice_route', 'tbl_sr_3', 'TR-SR2B', 'Priya Menon', '9845091002', 4, current_date, '20:30', 75, 'Main Hall', 'birthday', 'Chocolate cake candle request', 'confirmed', 'online', '', 'Meera Deshmukh', NULL),
+  ('res_sr_3', 'rest_spice_route', 'tbl_sr_4', 'TR-SR3C', 'Raghav Bhat', '9845091003', 6, current_date, '21:00', 90, 'Rooftop', 'business', 'Quiet table for client dinner', 'confirmed', 'phone', '', 'Vikram Rao', NULL),
+  ('res_sr_4', 'rest_spice_route', 'tbl_sr_1', 'TR-SR4D', 'Kavya Iyer', '9845091004', 2, current_date, '19:30', 60, 'Main Hall', 'anniversary', 'Window seating if possible', 'pending', 'online', '', '', NULL),
+  ('res_sr_5', 'rest_spice_route', 'tbl_sr_6', 'TR-SR5E', 'Nikhil Sharma', '9845091005', 7, current_date + 1, '20:00', 90, 'AC Lounge', 'family', 'High chair for toddler', 'confirmed', 'online', '', 'Meera Deshmukh', NULL),
+  ('res_sr_6', 'rest_spice_route', 'tbl_sr_4', 'TR-SR6F', 'Tanvi Deshpande', '9845091006', 5, current_date - 1, '20:00', 75, 'Rooftop', '', '', 'completed', 'online', '', 'Deepak Nair', now() - interval '1 day'),
+  ('res_bc_1', 'rest_brew_crumb', 'tbl_bc_1', 'TR-BC1A', 'Siddharth Rao', '9820092001', 2, current_date, '18:30', 60, 'Indoor Bar', 'business', 'Power outlet seat', 'seated', 'walk_in', '', 'Kabir Malhotra', now() - interval '25 minutes'),
+  ('res_bc_2', 'rest_brew_crumb', 'tbl_bc_3', 'TR-BC2B', 'Nandini Desai', '9820092002', 4, current_date, '19:30', 75, 'Patio', 'birthday', 'Outdoor fairy light table', 'confirmed', 'online', '', 'Ananya Kapoor', NULL),
+  ('res_bc_3', 'rest_brew_crumb', 'tbl_bc_4', 'TR-BC3C', 'Rhea Kapoor', '9820092003', 3, current_date, '20:30', 75, 'Patio', '', 'Oat milk latte pre-note', 'pending', 'online', '', '', NULL),
+  ('res_bc_4', 'rest_brew_crumb', 'tbl_bc_6', 'TR-BC4D', 'Devansh Shah', '9820092004', 6, current_date + 1, '12:30', 75, 'Mezzanine', 'business', 'Team brunch meeting', 'confirmed', 'phone', '', 'Kabir Malhotra', NULL),
+  ('res_bc_5', 'rest_brew_crumb', 'tbl_bc_5', 'TR-BC5E', 'Isha Nair', '9820092005', 5, current_date - 1, '17:30', 75, 'Mezzanine', 'family', '', 'completed', 'online', '', 'Kabir Malhotra', now() - interval '1 day'),
+  ('res_nb_1', 'rest_nizams_biryani', 'tbl_nb_1', 'TR-NB1A', 'Harshvardhan Reddy', '9849093001', 4, current_date, '19:00', 75, 'Main Hall', 'family', 'Extra mirchi ka salan', 'seated', 'online', '', 'Zoya Mirza', now() - interval '42 minutes'),
+  ('res_nb_2', 'rest_nizams_biryani', 'tbl_nb_3', 'TR-NB2B', 'Mirza Family', '9849093002', 6, current_date, '20:30', 90, 'Family Room', 'anniversary', 'Traditional dum handi service', 'confirmed', 'phone', '', 'Farhan Siddiqui', NULL),
+  ('res_nb_3', 'rest_nizams_biryani', 'tbl_nb_4', 'TR-NB3C', 'Sandeep Varma', '9849093003', 8, current_date, '21:15', 90, 'Family Room', 'business', 'Group dinner platter', 'pending', 'online', '', '', NULL),
+  ('res_nb_4', 'rest_nizams_biryani', 'tbl_nb_2', 'TR-NB4D', 'Anjali Rao', '9849093004', 3, current_date + 1, '13:00', 75, 'Main Hall', '', '', 'confirmed', 'online', '', 'Zoya Mirza', NULL),
+  ('res_nb_5', 'rest_nizams_biryani', 'tbl_nb_5', 'TR-NB5E', 'Sameer Ali', '9849093005', 2, current_date - 1, '20:00', 60, 'Courtyard', '', '', 'completed', 'online', '', 'Zoya Mirza', now() - interval '1 day')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.walkin_waitlist (
+  id, restaurant_id, customer_name, customer_phone, party_size, seating_preference,
+  quoted_wait_minutes, position_number, status, note, notified_at
+) VALUES
+  ('wl_sr_1', 'rest_spice_route', 'Shreya Joshi', '9845094001', 2, 'Main Hall', 10, 1, 'notified', 'Prefers quiet corner', now() - interval '3 minutes'),
+  ('wl_sr_2', 'rest_spice_route', 'Karthik Hegde', '9845094002', 4, 'Rooftop', 20, 2, 'waiting', 'Happy to take AC Lounge if faster', NULL),
+  ('wl_sr_3', 'rest_spice_route', 'Pooja Verma', '9845094003', 5, 'AC Lounge', 30, 3, 'waiting', 'Senior citizen in party', NULL),
+  ('wl_bc_1', 'rest_brew_crumb', 'Aditi Kulkarni', '9820095001', 2, 'Patio', 15, 1, 'notified', 'Near plants please', now() - interval '2 minutes'),
+  ('wl_bc_2', 'rest_brew_crumb', 'Rohan Mehta', '9820095002', 3, 'Indoor Bar', 20, 2, 'waiting', 'Quick coffee & sandwich', NULL),
+  ('wl_bc_3', 'rest_brew_crumb', 'Maya Thomas', '9820095003', 4, 'Mezzanine', 25, 3, 'waiting', 'Birthday pastry ordered', NULL),
+  ('wl_nb_1', 'rest_nizams_biryani', 'Vivek Naidu', '9849096001', 4, 'Main Hall', 15, 1, 'notified', 'Ready for handi table', now() - interval '4 minutes'),
+  ('wl_nb_2', 'rest_nizams_biryani', 'Farah Khan', '9849096002', 6, 'Family Room', 25, 2, 'waiting', 'Need baby chair', NULL),
+  ('wl_nb_3', 'rest_nizams_biryani', 'Pranav Rao', '9849096003', 2, 'Courtyard', 10, 3, 'waiting', 'Outdoor preferred', NULL)
+ON CONFLICT (id) DO NOTHING;
+
 COMMIT;
 
 

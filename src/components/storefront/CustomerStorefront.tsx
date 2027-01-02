@@ -34,6 +34,7 @@ import {
   Copy,
   Share2,
   Tag,
+  CalendarDays,
 } from 'lucide-react';
 import { dataService } from '@/src/services/dataService';
 import {
@@ -77,6 +78,7 @@ import {
 } from '@/src/components/shared/FoodIndicators';
 import { CheckoutDrawer } from '@/src/components/storefront/CheckoutDrawer';
 import { DishCustomizeModal } from '@/src/components/storefront/DishCustomizeModal';
+import { ReservationModal } from '@/src/components/storefront/ReservationModal';
 import { PwaInstallBanner } from '@/src/components/pwa/PwaInstallBanner';
 import ImpersonationBanner from '@/src/components/shared/ImpersonationBanner';
 import type {
@@ -179,6 +181,7 @@ interface CustomerStorefrontProps {
   couponsAutoDiscountsEnabled?: boolean;
   feedbackShieldEnabled?: boolean;
   crmCustomerDbEnabled?: boolean;
+  reservationsEnabled?: boolean;
 }
 
 const TABLE_TAB_STORAGE_KEY = 'thalidesk_table_tab_v1';
@@ -240,6 +243,7 @@ export function CustomerStorefront({
   couponsAutoDiscountsEnabled = true,
   feedbackShieldEnabled = true,
   crmCustomerDbEnabled = true,
+  reservationsEnabled = true,
   initialTableToken,
   hasLegacyTableParam = false,
   hasTopSwitcher = true,
@@ -268,6 +272,7 @@ export function CustomerStorefront({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMode, setDrawerMode] = useState<'cart' | 'tracker'>('cart');
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
+  const [reservationModalOpen, setReservationModalOpen] = useState(false);
   const [tableTabOpen, setTableTabOpen] = useState(false);
   const [tableTabMap, setTableTabMap] = useState<Record<string, string[]>>({});
   const [cloudVerifyState, setCloudVerifyState] = useState<{
@@ -1064,6 +1069,25 @@ export function CustomerStorefront({
             <span>Delivery {formatINR(restaurant.deliveryFee)}</span>
             <span aria-hidden="true" className="text-stone-300">·</span>
             <span>GST {restaurant.gstPercent}%</span>
+            {reservationsEnabled && restaurant.reservationsEnabled !== false && (
+              <>
+                <span aria-hidden="true" className="text-stone-300">·</span>
+                <button
+                  type="button"
+                  onClick={() => setReservationModalOpen(true)}
+                  data-testid="reserve-table-btn"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors border"
+                  style={{
+                    backgroundColor: hexToRgba(accent, 0.08),
+                    borderColor: hexToRgba(accent, 0.3),
+                    color: accent,
+                  }}
+                >
+                  <CalendarDays className="w-3.5 h-3.5" />
+                  Reserve a Table
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -2469,6 +2493,14 @@ export function CustomerStorefront({
           }
         }}
       />
+
+      {reservationsEnabled && restaurant.reservationsEnabled !== false && (
+        <ReservationModal
+          open={reservationModalOpen}
+          onClose={() => setReservationModalOpen(false)}
+          restaurant={restaurant}
+        />
+      )}
     </div>
   );
 }
